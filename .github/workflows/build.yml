@@ -72,6 +72,7 @@ jobs:
     env:
       TAG_NAME: ${{ github.ref_name }}
       BENCHUP_DMG_SIGNING: 1
+      BENCHUP_REQUIRE_DMG_NOTARIZATION: 1
       BENCHUP_REQUIRE_SIGNING: ${{ vars.BENCHUP_REQUIRE_SIGNING || vars.KETCHUP_REQUIRE_SIGNING }}
       AZURE_CREDENTIALS: ${{ secrets.AZURE_CREDENTIALS }}
       WINDOWS_AZURE_SIGNING: ${{ secrets.WINDOWS_AZURE_SIGNING }}
@@ -136,7 +137,7 @@ jobs:
       - name: Test updates, identity migration, and project compatibility
         run: |
           cargo test -p benchup-app --lib --release --locked --target "${{ matrix.target }}" -- \
-            updates:: update_repository:: identity:: storage:: project_files:: server_config::
+            updates:: update_repository:: identity:: storage:: project_files:: server_config:: zenmux::
 
       - name: Stage distribution
         run: |

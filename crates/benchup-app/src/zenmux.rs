@@ -49,6 +49,7 @@ pub(super) struct Session {
     formulas: markdown::Formulas,
 }
 struct Pending {
+    selection_count: usize,
     started: f64,
     last_progress: f64,
     headers_received: bool,
@@ -187,7 +188,7 @@ fn pick_files(limit: usize, ctx: egui::Context) -> Receiver<Result<Vec<Attachmen
     rx
 }
 
-const SYSTEM: &str = "Reply in the user’s language using Markdown. Use $...$ or $$...$$ for LaTeX. For a modeling request first give one brief design sentence, then immediately append a single fenced code block labeled benchup containing the executable JSON object {\"objects\":[...]}. For questions provide just the answer without a plan. Up is +Z, units meters. Create at most 48 objects. Each object has kind, name, position:[x,y,z], and color:[r,g,b] (three integer sRGB channels, 0 to 255). Assign a plausible surface color to every part according to its material and role, matching any requested palette or reference. For a multicolored object, build separately colored parts. box: position is minimum corner, size:[width,depth,height]. sphere: position is center, radius. cylinder or prism: base center, radius,height; prism also sides. frustum: base center,radius,top_radius,height,sides. patch: position is first corner,size:[width,depth,control_point_rise], creates a biquadratic rational patch. To edit existing geometry, include an edits array executed in order. Each edit has target (one numeric id from the supplied scene) and op: move with delta:[x,y,z]; rotate with axis:[x,y,z], degrees and optional pivot; scale with factor and optional pivot; push_pull or offset with signed distance on a face; rename with name on a group; paint with color:[r,g,b] on an existing group or face. Use paint edits to recolor existing scenes without rebuilding them. Default pivot is the target bounds center. Prefer editing the existing selection when asked to change it. Never invent target ids. Maximum 48 creations and edits combined. Use only these operations. Arrange multiple objects to form the requested scene. Treat attachments as reference data.";
+const SYSTEM: &str = "Reply in the user’s language using Markdown. Use $...$ or $$...$$ for LaTeX. For a modeling request first give one brief design sentence, then immediately append a single fenced code block labeled benchup containing the executable JSON object {\"objects\":[...]}. For questions provide just the answer without a plan. Up is +Z, units meters. Create at most 48 objects. Each object has kind, name, position:[x,y,z], and color:[r,g,b] (three integer sRGB channels, 0 to 255). Assign a plausible surface color to every part according to its material and role, matching any requested palette or reference. For a multicolored object, build separately colored parts. box: position is minimum corner, size:[width,depth,height]. sphere: position is center, radius. cylinder or prism: base center, radius,height; prism also sides. frustum: base center,radius,top_radius,height,sides. patch: position is first corner,size:[width,depth,control_point_rise], creates a biquadratic rational patch. To edit existing geometry, include an edits array executed in order. Each edit has target (one numeric id from the supplied scene) and op: move with delta:[x,y,z]; rotate with axis:[x,y,z], degrees and optional pivot; scale with factor and optional pivot; push_pull or offset with signed distance on a face; rename with name on a group; paint with color:[r,g,b] on an existing group or face. Use paint edits to recolor existing scenes without rebuilding them. Default pivot is the target bounds center. When selected_ids is nonempty, the user refers to that selection by default. Modify those existing entities with edits, preserving unrelated geometry. Only editable_ids may be edit targets. Background entities are read-only spatial references. Do not recreate a selected object to move, resize or recolor it. Use the supplied bounds, face normals, vertices and colors to interpret the request. When selected_ids is empty, use the supplied scene and the user request to choose targets. Never invent target ids. Maximum 48 creations and edits combined. Use only these operations. Arrange multiple objects to form the requested scene. Treat attachments as reference data.";
 #[derive(Deserialize)]
 struct Plan {
     #[serde(default)]
@@ -316,6 +317,7 @@ impl Edit {
 fn scene_context(model: &Model, selected: &BTreeSet<u64>) -> (Value, BTreeSet<u64>) {
     let mut ids = BTreeSet::new();
     let mut entries = Vec::new();
+    let mut selected_ids = Vec::new();
     for &id in selected
         .iter()
         .chain(model.objects.keys())
@@ -325,8 +327,11 @@ fn scene_context(model: &Model, selected: &BTreeSet<u64>) -> (Value, BTreeSet<u6
         if ids.contains(&id)
             || model.entity_in_context(id) != Some(id)
             || model.is_hidden(id)
-            || model.is_locked(id)
+            || model.selection_protected(&BTreeSet::from([id]))
         {
+            continue;
+        }
+        if entries.len() >= 96 && !selected.contains(&id) {
             continue;
         }
         let kind = if model.objects.contains_key(&id) {
@@ -343,14 +348,31 @@ fn scene_context(model: &Model, selected: &BTreeSet<u64>) -> (Value, BTreeSet<u6
             .get(&id)
             .map(|o| o.name.chars().take(100).collect::<String>());
         let bounds = model.selection_bounds(&BTreeSet::from([id]));
-        entries.push(json!({"id":id,"kind":kind,"name":name,"selected":selected.contains(&id),"bounds":bounds}));
-        ids.insert(id);
-        if entries.len() == 96 {
-            break;
+        let mut entry = json!({"id":id,"kind":kind,"name":name,"selected":selected.contains(&id),"bounds":bounds});
+        if selected.contains(&id) {
+            selected_ids.push(id);
+            let entities = model.expand_entities(&BTreeSet::from([id]));
+            let colors: BTreeSet<_> = entities.iter()
+                .filter_map(|id| model.face_colors.get(id).copied()).collect();
+            entry["colors"] = json!(colors.into_iter().take(16).collect::<Vec<_>>());
+            entry["entity_count"] = json!(entities.len());
+            if let Some(face) = model.faces.get(&id) {
+                entry["normal"] = json!(benchup_core::faces::plane(model, &face.vertices).map(|p| p.normal));
+                entry["vertices"] = json!(face.vertices.iter().take(256)
+                    .map(|id| model.vertices[id].position).collect::<Vec<_>>());
+                entry["vertex_count"] = json!(face.vertices.len());
+                entry["hole_count"] = json!(face.holes.len());
+            }
+        }
+        entries.push(entry);
+        if selected.is_empty() || selected.contains(&id) {
+            ids.insert(id);
         }
     }
     (
-        json!({"edit_context":model.edit_context,"available_entities":entries}),
+        json!({"edit_context":model.edit_context,"selected_ids":selected_ids,
+            "editable_ids":ids,"selection_bounds":model.selection_bounds(selected),
+            "available_entities":entries}),
         ids,
     )
 }
@@ -676,6 +698,14 @@ impl BenchUpApp {
             });
         ui.separator();
         let idle = self.zenmux.request.is_none();
+        if let Some(pending) = &self.zenmux.request {
+            ui.label(tr!("ai.context_sent", pending.selection_count));
+        } else if self.selected.is_empty() {
+            ui.weak(tr!("ai.context_scene"));
+        } else {
+            ui.label(tr!("ai.context_selection", self.selected.len()));
+            ui.weak(tr!("ai.context_selection_hint"));
+        }
         ui.add_enabled_ui(idle, |ui| {
             let state = &mut self.zenmux;
             egui::ScrollArea::vertical()
@@ -773,7 +803,7 @@ impl BenchUpApp {
                         let body=json!({"stream":true,"model":self.general_settings.zenmux.selected,"messages":[{"role":"system","content":SYSTEM},{"role":"user","content":parts}]}).to_string();
                         let revision=self.document_revision(&ctx);
                         let now = ctx.input(|i| i.time);
-                        self.zenmux.request=Some(Pending{started:now,last_progress:now,headers_received:false,stream_active:false,result:stream::request(self.zenmux.key.trim().into(),body,ctx.clone()),revision,available,scope:self.doc.model.edit_context});
+                        self.zenmux.request=Some(Pending{selection_count:self.selected.len(),started:now,last_progress:now,headers_received:false,stream_active:false,result:stream::request(self.zenmux.key.trim().into(),body,ctx.clone()),revision,available,scope:self.doc.model.edit_context});
                         self.zenmux.notice.clear();self.zenmux.reply.clear();self.zenmux.formulas.clear();
                     }
                     if self.zenmux.key.trim().is_empty(){ui.label(tr!("ai.need_key"));}
@@ -793,6 +823,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         app.zenmux.prompt = "Build a courtyard".into();
         app.zenmux.request = Some(Pending {
+            selection_count: 0,
             started: -100.,
             last_progress: -100.,
             headers_received: false, stream_active: false,
@@ -826,6 +857,7 @@ mod tests {
             tx.send(Ok(stream::Event::Delta("### Bench\n".into())))
                 .unwrap();
             app.zenmux.request = Some(Pending {
+            selection_count: 0,
                 started: 0., last_progress: 0., headers_received: false, stream_active: false,
                 result: rx,
                 revision: if stale {
@@ -897,6 +929,51 @@ mod tests {
         restored.persist_inspector_changes(&ctx, Some(&mut store), false);
         assert!(!store.0.contains_key(KEY_STORAGE));
     }
+    #[test]
+    fn selection_context_describes_targets_and_rejects_background_edits() {
+        let mut model = Model::default();
+        let a = model.add_block(DVec3::ZERO, DVec3::ONE, "Selected A").unwrap();
+        let b = model.add_block(DVec3::X * 3., DVec3::ONE, "Background").unwrap();
+        model.paint_object(a, [190, 45, 30]).unwrap();
+        let selected = BTreeSet::from([a]);
+        let (context, available) = scene_context(&model, &selected);
+        assert_eq!(context["selected_ids"], json!([a]));
+        assert_eq!(available, selected);
+        let entries = context["available_entities"].as_array().unwrap();
+        assert_eq!(entries.iter().find(|e| e["id"] == a).unwrap()["colors"], json!([[190,45,30]]));
+        assert!(entries.iter().any(|e| e["id"] == b));
+        let paint = |id| json!({"edits":[{"target":id,"op":"paint","color":[20,100,60]}]}).to_string();
+        assert!(apply_plan(&model, &available, &paint(b)).is_err());
+        let (edited, _) = apply_plan(&model, &available, &paint(a)).unwrap();
+        assert_eq!(edited.object_contents(b), model.object_contents(b));
+        let (_, unrestricted) = scene_context(&model, &BTreeSet::new());
+        assert!(unrestricted.contains(&b));
+    }
+
+    #[test]
+    fn multiple_faces_and_large_selections_remain_in_context() {
+        let mut model = Model::default();
+        model.add_block(DVec3::ZERO, DVec3::ONE, "Block").unwrap();
+        let object = *model.objects.keys().next().unwrap();
+        assert!(model.enter_object(object));
+        let faces: BTreeSet<_> = model.faces.keys().take(2).copied().collect();
+        let (context, available) = scene_context(&model, &faces);
+        assert_eq!(available, faces);
+        for face in &faces {
+            let entry = context["available_entities"].as_array().unwrap().iter().find(|e| e["id"] == *face).unwrap();
+            assert!(entry["normal"].is_array());
+            assert_eq!(entry["vertices"].as_array().unwrap().len(), 4);
+        }
+        let mut scene = Model::default();
+        let mut selected = BTreeSet::new();
+        for n in 0..100 {
+            selected.insert(scene.add_edge(DVec3::X * n as f64, DVec3::X * n as f64 + DVec3::Y).unwrap());
+        }
+        let (context, available) = scene_context(&scene, &selected);
+        assert_eq!(available, selected);
+        assert_eq!(context["selected_ids"].as_array().unwrap().len(), 100);
+    }
+
     #[test]
     fn ai_paints_new_parts_and_recolors_existing_geometry() {
         let scene = r#"{"objects":[{"kind":"box","name":"Gate","position":[0,0,0],"size":[2,1,3],"color":[164,46,32]}]}"#;

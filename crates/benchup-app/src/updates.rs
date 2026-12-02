@@ -10,6 +10,10 @@ use std::{
 use velopack::{UpdateCheck, UpdateInfo, UpdateManager, VelopackAsset, sources::GithubSource};
 
 const REPOSITORY: &str = env!("BENCHUP_UPDATE_REPOSITORY_URL");
+pub(crate) fn release_notes_url() -> String {
+    format!("{REPOSITORY}/releases")
+}
+
 const CHECK_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 
 fn prepare_update(update: &mut UpdateInfo, installed_id: &str) -> Result<(), String> {

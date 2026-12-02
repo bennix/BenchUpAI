@@ -2074,5 +2074,9 @@
   "mirror.world_step": "点击 X、Y 或 Z，沿经过世界原点的平面镜像选区。Shift + 单击可另选参考点。",
   "mirror.ready": "参考点已确定。点击轴按钮或彩色平面执行镜像。",
   "mirror.copy": "镜像复制",
-  "mirror.copy_step": "点击轴创建镜像副本。要让副本出现在另一侧，可先按住 Shift 单击参考点，再选轴。"
+  "mirror.copy_step": "点击轴创建镜像副本。要让副本出现在另一侧，可先按住 Shift 单击参考点，再选轴。",
+  "ai.context_selection": "上下文 · 已选择 {} 项",
+  "ai.context_selection_hint": "在视口中选择物体或面，再输入修改要求。未选中的对象仅作为位置参考。",
+  "ai.context_scene": "上下文 · 当前场景。选中物体或面后，可针对选区修改。",
+  "ai.context_sent": "本次请求上下文 · 发送时选中的 {} 项"
 }

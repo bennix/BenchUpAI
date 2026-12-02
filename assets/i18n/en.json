@@ -2158,5 +2158,9 @@
   "mirror.world_step": "Click X, Y or Z to mirror the selection across a world origin plane. Shift-click to place the plane.",
   "mirror.ready": "Reference point set. Click an axis or colored plane to mirror.",
   "mirror.copy": "Mirror copy",
-  "mirror.copy_step": "Choose an axis to create a reflected copy. Shift-click a point to offset the mirror plane."
+  "mirror.copy_step": "Choose an axis to create a reflected copy. Shift-click a point to offset the mirror plane.",
+  "ai.context_selection": "Context · {} selected items",
+  "ai.context_selection_hint": "Select objects or faces in the viewport, then describe the change. Unselected items are read-only references.",
+  "ai.context_scene": "Context · Current scene. Select objects or faces for targeted changes.",
+  "ai.context_sent": "Request context · {} selected items at send time"
 }

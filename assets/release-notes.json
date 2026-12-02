@@ -1,5 +1,34 @@
 [
   {
+    "version": "0.6.9",
+    "date": "2026-12-02",
+    "title": "Selection-aware AI editing",
+    "sections": [
+      {
+        "title": "AI context and editing",
+        "changes": [
+          "Use one or multiple selected objects and faces as explicit AI context, including names, bounds, colors, and face geometry.",
+          "Display the active selection context in the AI composer and retain the selection captured when a request is sent.",
+          "Validate AI edit targets against the selected entities while using the rest of the scene as read-only spatial reference."
+        ]
+      },
+      {
+        "title": "Desktop downloads",
+        "changes": [
+          "Refresh the bilingual website and desktop screenshot for this release.",
+          "Provide a signed and notarized macOS DMG alongside Windows installers and Linux DEB and RPM packages."
+        ]
+      },
+      {
+        "title": "Online updates",
+        "changes": [
+          "Keep the update manifest and native updater inside the signed DMG application so drag-and-drop installations can check for, download, and apply future releases.",
+          "Use Help → Check for updates for manual checks, or keep automatic daily checks enabled. Restart to install a downloaded update with workspace recovery."
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.6.8",
     "date": "2026-12-02",
     "title": "AI scene modeling and bilingual editing",
