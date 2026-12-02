@@ -29,6 +29,8 @@ class StageSiteTests(unittest.TestCase):
                 self.assertIn(url + 'sitemap.xml', (target / 'robots.txt').read_text())
                 self.assertIn(f'({url})', (target / 'llms.txt').read_text())
                 self.assertTrue((target / 'assets/screenshots/benchup.png').is_file())
+                self.assertTrue((target / 'assets/videos/ai-selection-demo.mp4').is_file())
+                self.assertTrue((target / 'assets/videos/ai-selection-demo.jpg').is_file())
                 self.assertEqual((target / 'play/index.html').read_text(), 'existing editor')
                 if base != DEFAULT_URL:
                     for name in FILES:

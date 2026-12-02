@@ -6,6 +6,7 @@ on:
     paths:
       - 'site/**'
       - 'assets/screenshots/**'
+      - 'assets/videos/**'
       - '.github/workflows/pages.yml'
       - 'scripts/stage_site.py'
   workflow_dispatch:

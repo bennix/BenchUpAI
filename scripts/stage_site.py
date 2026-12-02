@@ -40,7 +40,7 @@ def stage(source: Path, destination: Path, base_url: str, repository: str | None
         else:
             content = content.replace(DEFAULT_URL, escape(base_url) if name.endswith('.xml') else base_url)
         (destination / name).write_text(content)
-    for directory in ("branding", "screenshots"):
+    for directory in ("branding", "screenshots", "videos"):
         shutil.copytree(source.parent / "assets" / directory,
                         destination / "assets" / directory, dirs_exist_ok=True)
 
