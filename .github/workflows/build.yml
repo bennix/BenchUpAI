@@ -37,6 +37,7 @@ jobs:
           python scripts/desktop_release.py version --tag "$TAG_NAME"
           python -m unittest discover -s scripts -p 'test_desktop_release.py'
           python -m unittest discover -s scripts -p 'test_verify_update_transfer.py'
+          python -m unittest discover -s scripts -p 'test_native_bundle.py'
 
       - name: Verify old updater URLs survived the repository transfer
         env:

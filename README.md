@@ -1,6 +1,6 @@
 # BenchUp
 
-![BenchUp editor screenshot](assets/screenshots/benchup.jpg?v=0.6.9 "BenchUpAI v0.6.9 desktop workspace")
+![BenchUp editor screenshot](assets/screenshots/benchup.jpg?v=0.6.10 "BenchUpAI v0.6.10 desktop workspace")
 
 [![Try BenchUp in your browser](https://img.shields.io/badge/Try_BenchUp_in_your_browser-d63b32?style=for-the-badge)](https://bennix.github.io/BenchUpAI/play/)
 
