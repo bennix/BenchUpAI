@@ -8,7 +8,7 @@ import subprocess
 
 NAMES = (
     "MACOS_CERTIFICATES_P12", "MACOS_CERTIFICATE_PASSWORD",
-    "MACOS_SIGN_APP_IDENTITY", "MACOS_SIGN_INSTALL_IDENTITY",
+    "MACOS_SIGN_APP_IDENTITY",
     "APPLE_ID", "APPLE_TEAM_ID", "APPLE_APP_PASSWORD",
 )
 
@@ -44,7 +44,7 @@ def main():
         run("security", "list-keychains", "-d", "user", "-s", str(keychain))
         run("security", "import", str(certificate), "-P", values[1], "-A", "-t", "cert", "-f", "pkcs12", "-k", str(keychain))
         run("security", "set-key-partition-list", "-S", "apple-tool:,apple:", "-s", "-k", password, str(keychain))
-        run("xcrun", "notarytool", "store-credentials", "benchup-notary", "--apple-id", values[4], "--team-id", values[5], "--password", values[6], "--keychain", str(keychain))
+        run("xcrun", "notarytool", "store-credentials", "benchup-notary", "--apple-id", values[3], "--team-id", values[4], "--password", values[5], "--keychain", str(keychain))
         with Path(os.environ["GITHUB_ENV"]).open("a", encoding="utf-8") as output:
             output.write(f"BENCHUP_MACOS_KEYCHAIN={keychain}\nBENCHUP_MACOS_NOTARY_PROFILE=benchup-notary\n")
     finally:

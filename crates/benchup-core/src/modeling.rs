@@ -198,21 +198,37 @@ impl Model {
         selected: &BTreeSet<u64>,
         axis: crate::Axis,
     ) -> Result<(), &'static str> {
-        if self.edit_context.is_some() {
-            return self.edit_in_context(|model| model.flip_selection(selected, axis));
-        }
-        let center = self
-            .selection_center(selected)
+        let center = self.selection_center(selected)
             .ok_or(tr!("core.modeling.select_geometry_to_flip_first"))?;
-        let normal = axis.vector();
-        let mirror = |p: DVec3| p - normal * 2. * (p - center).dot(normal);
+        self.flip_selection_about(selected, axis, center)
+    }
+
+    /// Reflect across the world-axis plane passing through the given point.
+    pub fn flip_selection_about(
+        &mut self, selected: &BTreeSet<u64>, axis: crate::Axis, point: DVec3,
+    ) -> Result<(), &'static str> {
+        self.flip_selection_plane(selected, axis, point, axis.vector())
+    }
+
+    pub fn flip_selection_plane(&mut self, selected: &BTreeSet<u64>, axis: crate::Axis,
+        point: DVec3, normal: DVec3) -> Result<(), &'static str> {
+        if self.edit_context.is_some() {
+            return self.edit_in_context(|model| model.flip_selection_plane(selected, axis, point, normal));
+        }
+        let normal = normal.try_normalize().ok_or(tr!("core.modeling.select_geometry_to_flip_first"))?;
+        let reflection = glam::DMat3::from_cols(
+            DVec3::X - 2. * normal.x * normal,
+            DVec3::Y - 2. * normal.y * normal,
+            DVec3::Z - 2. * normal.z * normal,
+        );
+        let mirror = |p: DVec3| p - normal * 2. * (p - point).dot(normal);
         self.transform_selection(selected, mirror)?;
-        let signs = DVec3::ONE - normal * 2.;
+        let signs = DVec3::ONE - axis.vector() * 2.;
         for id in self.expand_entities(selected) {
             if let Some(object) = self.objects.get_mut(&id) {
                 let mut frame = object.transform.unwrap_or_default();
                 frame.translation = mirror(frame.translation);
-                frame.basis = glam::DMat3::from_diagonal(signs)
+                frame.basis = reflection
                     * frame.basis
                     * glam::DMat3::from_diagonal(signs);
                 frame.axes *= signs;
@@ -290,6 +306,24 @@ impl Model {
             return Err(tr!("core.modeling.click_a_filled_face_to_paint_it"));
         }
         self.set_face_color(face, Some(color));
+        Ok(())
+    }
+
+    pub fn paint_selection(&mut self, selected: &BTreeSet<u64>, color: [u8; 3]) -> Result<(), &'static str> {
+        if self.edit_context.is_some() {
+            return self.edit_in_context(|model| model.paint_selection(selected, color));
+        }
+        let ids = self.expand_entities(selected);
+        if ids.iter().any(|id| self.is_locked(*id)) {
+            return Err(tr!("core.modeling.unlock_the_selected_items_and_their_children_before"));
+        }
+        let faces: Vec<_> = ids.into_iter().filter(|id| self.faces.contains_key(id)).collect();
+        if faces.is_empty() {
+            return Err(tr!("core.modeling.click_a_filled_face_to_paint_it"));
+        }
+        for id in faces {
+            self.set_face_color(id, Some(color));
+        }
         Ok(())
     }
 
@@ -390,12 +424,12 @@ impl Model {
         Ok(())
     }
 
-    fn raw_vertex(&mut self, position: DVec3) -> u64 {
+    pub(crate) fn raw_vertex(&mut self, position: DVec3) -> u64 {
         let id = self.id();
         self.vertices.insert(id, Vertex { id, position });
         id
     }
-    fn raw_face(
+    pub(crate) fn raw_face(
         &mut self,
         vertices: Vec<u64>,
         holes: Vec<Vec<u64>>,
@@ -800,7 +834,7 @@ impl MovePreview {
     }
     /// `preview` is a clone of the source passed to `new`, reused between frames.
     pub fn update(&self, preview: &mut Model, delta: DVec3) -> Result<(), &'static str> {
-        const INVALID: &str =
+        let invalid: &'static str =
             tr!("core.modeling.this_change_would_collapse_an_edge_or_bend");
         if !delta.is_finite() {
             return Err(tr!("core.modeling.enter_a_finite_displacement"));
@@ -808,7 +842,7 @@ impl MovePreview {
         for &(id, point) in &self.vertices {
             let point = point + delta;
             if !point.is_finite() || point.abs().max_element() > 1e10 {
-                return Err(INVALID);
+                return Err(invalid);
             }
             preview.vertices.get_mut(&id).unwrap().position = point;
         }
@@ -837,7 +871,7 @@ impl MovePreview {
             let mut guide = source.clone();
             guide.origin += delta;
             if !guide.valid() {
-                return Err(INVALID);
+                return Err(invalid);
             }
             preview.guides.insert(*id, guide);
         }
@@ -850,7 +884,7 @@ impl MovePreview {
             .iter()
             .any(|id| preview.edge_length(&preview.edges[id]) < EPS)
         {
-            return Err(INVALID);
+            return Err(invalid);
         }
         for &(id, partial) in &self.faces {
             let face = &preview.faces[&id];
@@ -859,11 +893,11 @@ impl MovePreview {
                 .any(|ring| faces::plane(preview, ring).is_none())
                 || (partial && preview.face_area(face) <= EPS)
             {
-                return Err(INVALID);
+                return Err(invalid);
             }
         }
-        preview.validate_dimensions().map_err(|_| INVALID)?;
-        preview.validate_texts().map_err(|_| INVALID)?;
+        preview.validate_dimensions().map_err(|_| invalid)?;
+        preview.validate_texts().map_err(|_| invalid)?;
         Ok(())
     }
 }
@@ -971,7 +1005,7 @@ impl ScalePreview {
         factor: f64,
         constraint: Option<crate::inference::AxisConstraint>,
     ) -> Result<(), &'static str> {
-        const INVALID: &str = tr!("core.modeling.this_change_would_collapse_an_edge_or_bend");
+        let invalid: &'static str = tr!("core.modeling.this_change_would_collapse_an_edge_or_bend");
         if !factor.is_finite() || factor <= EPS || factor > 1e7 {
             return Err(tr!("core.modeling.enter_a_positive_scale_factor_such_as_2"));
         }
@@ -982,7 +1016,7 @@ impl ScalePreview {
         for &(id, point) in &self.affected.vertices {
             let point = scale(point);
             if !point.is_finite() || point.abs().max_element() > 1e10 {
-                return Err(INVALID);
+                return Err(invalid);
             }
             preview.vertices.get_mut(&id).unwrap().position = point;
         }
@@ -1012,11 +1046,11 @@ impl ScalePreview {
                 .map(|direction| {
                     (scale(source.origin + direction) - guide.origin)
                         .try_normalize()
-                        .ok_or(INVALID)
+                        .ok_or(invalid)
                 })
                 .transpose()?;
             if !guide.valid() {
-                return Err(INVALID);
+                return Err(invalid);
             }
             preview.guides.insert(*id, guide);
         }
@@ -1033,7 +1067,7 @@ impl ScalePreview {
                 scaled
             };
             if !scaled.valid() {
-                return Err(INVALID);
+                return Err(invalid);
             }
             preview.objects.get_mut(&id).unwrap().transform = Some(scaled);
         }
@@ -1044,7 +1078,7 @@ impl ScalePreview {
             .iter()
             .any(|id| preview.edge_length(&preview.edges[id]) < EPS)
         {
-            return Err(INVALID);
+            return Err(invalid);
         }
         for &(id, partial) in &self.affected.faces {
             let face = &preview.faces[&id];
@@ -1052,7 +1086,7 @@ impl ScalePreview {
                 .chain(face.holes.iter())
                 .any(|ring| faces::plane(preview, ring).is_none())
             {
-                return Err(INVALID);
+                return Err(invalid);
             }
             // A complete face is an affine transform of its source. Its area
             // follows the transformed area vector, with no triangulation per tick.
@@ -1062,11 +1096,11 @@ impl ScalePreview {
                 (self.areas[&id] / factors * factors.x * factors.y * factors.z).length()
             };
             if area <= EPS * EPS {
-                return Err(INVALID);
+                return Err(invalid);
             }
         }
-        preview.validate_dimensions().map_err(|_| INVALID)?;
-        preview.validate_texts().map_err(|_| INVALID)?;
+        preview.validate_dimensions().map_err(|_| invalid)?;
+        preview.validate_texts().map_err(|_| invalid)?;
         Ok(())
     }
 }

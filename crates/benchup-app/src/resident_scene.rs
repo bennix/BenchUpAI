@@ -603,12 +603,12 @@ impl SceneCache {
                 face_selected: rgba(face_palette.selected),
                 face_hovered: rgba(face_palette.hovered),
                 face_inactive: rgba(face_palette.inactive),
-                edge_selected: rgba(crate::theme::ACCENT),
+                edge_selected: rgba(palette.accent),
                 edge_hovered: rgba(palette.green),
                 edge_inactive: rgba(if key.dark {
                     palette.border
                 } else {
-                    Color32::from_rgb(184, 193, 181)
+                    Color32::from_rgb(180, 188, 198)
                 }),
                 edge_muted: rgba(palette.muted.gamma_multiply(0.55)),
                 edge_normal: rgba(palette.ink),

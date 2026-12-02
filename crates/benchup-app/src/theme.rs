@@ -1,15 +1,69 @@
 use eframe::egui::{self, Color32, FontFamily, FontId, Stroke, TextStyle};
 
-pub const INK: Color32 = Color32::from_rgb(39, 53, 46);
-pub const MUTED: Color32 = Color32::from_rgb(122, 132, 123);
-pub const ACCENT: Color32 = Color32::from_rgb(217, 72, 54);
-pub const BORDER: Color32 = Color32::from_rgb(225, 228, 220);
-pub const PAPER: Color32 = Color32::from_rgb(250, 251, 247);
-pub const CANVAS: Color32 = Color32::from_rgb(240, 242, 234);
-pub const GREEN: Color32 = Color32::from_rgb(78, 120, 91);
+pub const INK: Color32 = Color32::from_rgb(33, 37, 41);
+pub const MUTED: Color32 = Color32::from_rgb(104, 113, 122);
+pub const ACCENT: Color32 = Color32::from_rgb(0, 102, 204);
+pub const BORDER: Color32 = Color32::from_rgb(208, 213, 220);
+pub const PAPER: Color32 = Color32::from_rgb(245, 246, 248);
+pub const CANVAS: Color32 = Color32::from_rgb(233, 236, 240);
+pub const GREEN: Color32 = Color32::from_rgb(46, 139, 87);
 
 const PREFERENCE_KEY: &str = "benchup.theme.v1";
 const PROJECT_TITLE_FONT: &str = "benchup.project-title.extra-bold";
+const CJK_FALLBACK_FONT: &str = "benchup.cjk-fallback";
+
+#[cfg(not(target_arch = "wasm32"))]
+fn system_cjk_font() -> Option<std::sync::Arc<egui::FontData>> {
+    use skrifa::MetadataProvider;
+    static CACHED: std::sync::OnceLock<Option<std::sync::Arc<egui::FontData>>> =
+        std::sync::OnceLock::new();
+    CACHED
+        .get_or_init(|| {
+            #[cfg(target_os = "macos")]
+            const CANDIDATES: &[&str] = &[
+                "/System/Library/Fonts/Hiragino Sans GB.ttc",
+                "/System/Library/Fonts/PingFang.ttc",
+                "/System/Library/Fonts/STHeiti Medium.ttc",
+                "/System/Library/Fonts/STHeiti Light.ttc",
+                "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+                "/Library/Fonts/Arial Unicode.ttf",
+            ];
+            #[cfg(target_os = "windows")]
+            const CANDIDATES: &[&str] = &[
+                r"C:\Windows\Fonts\msyh.ttc",
+                r"C:\Windows\Fonts\msyhbd.ttc",
+                r"C:\Windows\Fonts\simhei.ttf",
+                r"C:\Windows\Fonts\simsun.ttc",
+                r"C:\Windows\Fonts\Deng.ttf",
+            ];
+            #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+            const CANDIDATES: &[&str] = &[
+                "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+                "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+                "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
+                "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+                "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+            ];
+            for path in CANDIDATES {
+                let Ok(bytes) = std::fs::read(path) else {
+                    continue;
+                };
+                for index in 0..4u32 {
+                    let Ok(font) = skrifa::FontRef::from_index(&bytes, index) else {
+                        break;
+                    };
+                    let map = font.charmap();
+                    if map.map('中').is_some() && map.map('简').is_some() {
+                        let mut data = egui::FontData::from_owned(bytes);
+                        data.index = index;
+                        return Some(std::sync::Arc::new(data));
+                    }
+                }
+            }
+            None
+        })
+        .clone()
+}
 
 pub fn project_title_font() -> FontFamily {
     FontFamily::Name(PROJECT_TITLE_FONT.into())
@@ -42,16 +96,16 @@ impl Palette {
     fn new(dark: bool) -> Self {
         if dark {
             Self {
-                ink: Color32::from_rgb(229, 234, 226),
-                accent: Color32::from_rgb(246, 142, 125),
-                muted: Color32::from_rgb(163, 175, 163),
-                border: Color32::from_rgb(65, 77, 67),
-                paper: Color32::from_rgb(30, 37, 32),
-                canvas: Color32::from_rgb(39, 47, 41),
-                surface: Color32::from_rgb(35, 43, 37),
-                green: Color32::from_rgb(143, 187, 151),
-                hovered: Color32::from_rgb(51, 64, 53),
-                selected: Color32::from_rgb(83, 49, 41),
+                ink: Color32::from_rgb(232, 236, 242),
+                accent: Color32::from_rgb(82, 162, 245),
+                muted: Color32::from_rgb(154, 164, 176),
+                border: Color32::from_rgb(60, 68, 78),
+                paper: Color32::from_rgb(32, 36, 42),
+                canvas: Color32::from_rgb(40, 45, 52),
+                surface: Color32::from_rgb(26, 30, 35),
+                green: Color32::from_rgb(108, 196, 140),
+                hovered: Color32::from_rgb(48, 60, 74),
+                selected: Color32::from_rgb(34, 66, 102),
             }
         } else {
             Self {
@@ -63,8 +117,8 @@ impl Palette {
                 canvas: CANVAS,
                 surface: Color32::WHITE,
                 green: GREEN,
-                hovered: Color32::from_rgb(235, 239, 229),
-                selected: Color32::from_rgb(248, 229, 218),
+                hovered: Color32::from_rgb(220, 232, 246),
+                selected: Color32::from_rgb(206, 227, 248),
             }
         }
     }
@@ -82,13 +136,13 @@ impl GridPalette {
     pub fn for_ui(ui: &egui::Ui) -> Self {
         if ui.visuals().dark_mode {
             Self {
-                major: Color32::from_rgb(83, 96, 83),
-                minor: Color32::from_rgb(61, 72, 61),
+                major: Color32::from_rgb(76, 84, 96),
+                minor: Color32::from_rgb(54, 61, 70),
             }
         } else {
             Self {
-                major: Color32::from_rgb(161, 168, 148),
-                minor: Color32::from_rgb(188, 194, 175),
+                major: Color32::from_rgb(168, 175, 184),
+                minor: Color32::from_rgb(198, 204, 212),
             }
         }
     }
@@ -118,15 +172,15 @@ impl FacePalette {
     fn new(dark: bool) -> Self {
         if dark {
             Self {
-                front: Color32::from_rgb(112, 128, 116),
-                side: Color32::from_rgb(84, 101, 88),
-                shaded_side: Color32::from_rgb(70, 88, 76),
-                back: Color32::from_rgb(77, 100, 119),
-                inactive: Color32::from_rgb(52, 62, 54),
-                selected: Color32::from_rgb(136, 78, 57),
-                hovered: Color32::from_rgb(78, 110, 76),
-                paste: Color32::from_rgb(86, 117, 77),
-                section: Color32::from_rgb(124, 79, 61),
+                front: Color32::from_rgb(122, 130, 140),
+                side: Color32::from_rgb(94, 102, 112),
+                shaded_side: Color32::from_rgb(76, 84, 94),
+                back: Color32::from_rgb(74, 96, 120),
+                inactive: Color32::from_rgb(52, 58, 66),
+                selected: Color32::from_rgb(58, 104, 156),
+                hovered: Color32::from_rgb(66, 108, 146),
+                paste: Color32::from_rgb(74, 114, 148),
+                section: Color32::from_rgb(90, 120, 152),
                 materials: [
                     Color32::from_rgb(162, 124, 68),
                     Color32::from_rgb(129, 71, 54),
@@ -135,15 +189,15 @@ impl FacePalette {
             }
         } else {
             Self {
-                front: Color32::from_rgb(244, 247, 239),
-                side: Color32::from_rgb(210, 218, 207),
-                shaded_side: Color32::from_rgb(169, 183, 168),
-                back: Color32::from_rgb(150, 172, 185),
-                inactive: Color32::from_rgb(231, 234, 225),
-                selected: Color32::from_rgb(244, 202, 181),
-                hovered: Color32::from_rgb(208, 227, 202),
-                paste: Color32::from_rgb(218, 232, 207),
-                section: Color32::from_rgb(183, 133, 111),
+                front: Color32::from_rgb(252, 252, 252),
+                side: Color32::from_rgb(226, 229, 233),
+                shaded_side: Color32::from_rgb(194, 200, 208),
+                back: Color32::from_rgb(156, 174, 192),
+                inactive: Color32::from_rgb(234, 236, 239),
+                selected: Color32::from_rgb(176, 210, 245),
+                hovered: Color32::from_rgb(200, 226, 248),
+                paste: Color32::from_rgb(198, 224, 244),
+                section: Color32::from_rgb(112, 146, 184),
                 materials: [
                     Color32::from_rgb(233, 192, 128),
                     Color32::from_rgb(191, 108, 83),
@@ -163,6 +217,21 @@ pub fn apply(ctx: &egui::Context) {
         ))
         .into(),
     );
+    {
+        let bundled = || std::sync::Arc::new(egui::FontData::from_static(include_bytes!("../../../assets/fonts/NotoSansCJKsc-UI.otf")));
+        #[cfg(target_arch = "wasm32")]
+        let cjk = bundled();
+        #[cfg(not(target_arch = "wasm32"))]
+        let cjk = system_cjk_font().unwrap_or_else(bundled);
+        fonts.font_data.insert(CJK_FALLBACK_FONT.into(), cjk);
+        for family in [FontFamily::Proportional, FontFamily::Monospace] {
+            fonts
+                .families
+                .entry(family)
+                .or_default()
+                .push(CJK_FALLBACK_FONT.into());
+        }
+    }
     let mut title_fonts = fonts.families[&FontFamily::Proportional].clone();
     title_fonts.insert(0, PROJECT_TITLE_FONT.into());
     fonts.families.insert(project_title_font(), title_fonts);
@@ -243,4 +312,35 @@ fn style(dark: bool) -> egui::Style {
         FontId::new(12., FontFamily::Monospace),
     );
     style
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod cjk_font_tests {
+    use super::*;
+    use crate::test_ui::ContextExt as _;
+
+    #[test]
+    fn system_cjk_font_loads_and_shapes_chinese_glyphs() {
+        assert!(
+            system_cjk_font().is_some(),
+            "Expected a valid system CJK fallback font on desktop"
+        );
+        let ctx = egui::Context::default();
+        apply(&ctx);
+        let mut shaped_ok = false;
+        let _ = ctx.run_test_ui(egui::RawInput::default(), |ui| {
+            let text = "推拉偏移球体圆柱体棱台棱柱曲面";
+            let galley = ui.painter().layout_no_wrap(
+                text.to_owned(),
+                FontId::proportional(14.),
+                Color32::BLACK,
+            );
+            shaped_ok = galley.rect.width() > 120.
+                && galley
+                    .rows
+                    .first()
+                    .is_some_and(|r| r.glyphs.len() == text.chars().count() && r.glyphs.iter().all(|g| g.size().x > 6.));
+        });
+        assert!(shaped_ok, "Chinese text must lay out cleanly with non-tofu glyphs");
+    }
 }

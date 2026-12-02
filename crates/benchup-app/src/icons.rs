@@ -274,6 +274,27 @@ fn paint_tool(p: &egui::Painter, rect: Rect, tool: Tool, colors: ToolPalette) {
             p.circle_filled(xy(0.5, -0.4), r * 0.17, gold);
             p.add(egui::Shape::line(vec![xy(-0.9, 0.65), xy(-0.3, -0.15), xy(0.15, 0.4), xy(0.5, 0.1), xy(0.9, 0.65)], stroke));
         }
+        Tool::Sphere => {
+            p.circle_stroke(c, r, stroke);
+            p.add(egui::Shape::ellipse_stroke(c, egui::vec2(r * 0.45, r), stroke));
+        }
+        Tool::Cylinder | Tool::Prism | Tool::Frustum => {
+            let top = if tool == Tool::Frustum { 0.45 } else { 0.85 };
+            for (y, width) in [(-0.65, top), (0.65, 0.85)] {
+                if tool == Tool::Cylinder {
+                    p.add(egui::Shape::ellipse_stroke(xy(0., y), egui::vec2(width*r, 0.28*r), stroke));
+                } else {
+                    p.add(egui::Shape::closed_line(vec![xy(-width,y), xy(0.,y-0.25), xy(width,y), xy(0.,y+0.25)],stroke));
+                }
+            }
+            for side in [-1., 1.] { p.line_segment([xy(side*top,-0.65),xy(side*0.85,0.65)],stroke); }
+        }
+        Tool::NurbsSurface => {
+            for i in [-0.8, 0., 0.8] {
+                p.add(egui::Shape::line(vec![xy(i,-0.8),xy(i+0.15,0.),xy(i,0.8)],stroke));
+                p.add(egui::Shape::line(vec![xy(-0.8,i),xy(0.15,i-0.15),xy(0.8,i)],stroke));
+            }
+        }
         Tool::Circle => {
             p.circle_filled(c, r, face);
             p.circle_stroke(c, r, stroke);
@@ -600,6 +621,42 @@ fn paint_tool(p: &egui::Painter, rect: Rect, tool: Tool, colors: ToolPalette) {
                 stroke,
             ));
             p.circle_filled(c, 2., red);
+        }
+        Tool::Pan => {
+            // Classic SketchUp open hand icon.
+            let hand_stroke = Stroke::new(1.5, outline);
+            p.add(egui::Shape::convex_polygon(
+                vec![
+                    xy(-0.55, 0.1),
+                    xy(-0.55, 0.7),
+                    xy(-0.2, 0.95),
+                    xy(0.45, 0.95),
+                    xy(0.65, 0.5),
+                    xy(0.65, -0.05),
+                    xy(-0.4, -0.05),
+                ],
+                face,
+                hand_stroke,
+            ));
+            // Four fingers + thumb.
+            for (x, top_y) in [(-0.42, -0.68), (-0.14, -0.92), (0.14, -0.86), (0.44, -0.62)] {
+                p.line_segment([xy(x, 0.02), xy(x, top_y)], Stroke::new(2.2, outline));
+            }
+            p.line_segment([xy(-0.48, 0.48), xy(-0.9, 0.06)], Stroke::new(2.2, outline));
+        }
+        Tool::Zoom => {
+            // Classic SketchUp magnifying glass icon.
+            let glass = xy(-0.18, -0.18);
+            p.circle_filled(glass, r * 0.56, face);
+            p.circle_stroke(glass, r * 0.56, Stroke::new(1.75, blue));
+            p.line_segment(
+                [xy(0.22, 0.22), xy(0.9, 0.9)],
+                Stroke::new(2.8, red),
+            );
+            p.line_segment(
+                [xy(-0.36, -0.26), xy(-0.1, -0.44)],
+                Stroke::new(1.2, blue),
+            );
         }
     }
 }
@@ -1432,7 +1489,7 @@ fn paint_line_icon(p: &egui::Painter, c: Pos2, kind: &str, color: Color32) {
             }
             p.circle_filled(c, 2., color);
         }
-        "fit" | "fit_selection" => {
+        "fit" | "fit_selection" | "zoom_extents" => {
             // Frame a 3D model so this reads as zoom extents, not fullscreen.
             for (x, y) in [(-1., -1.), (1., -1.), (-1., 1.), (1., 1.)] {
                 let corner = c + egui::vec2(x * 8., y * 8.);
@@ -1515,6 +1572,99 @@ fn paint_line_icon(p: &egui::Painter, c: Pos2, kind: &str, color: Color32) {
                 ],
                 s,
             ));
+        }
+        "instructor" => {
+            p.circle_stroke(c, 8., s);
+            p.add(egui::Shape::line(
+                vec![
+                    c + egui::vec2(-2.6, -2.5),
+                    c + egui::vec2(-1.6, -4.5),
+                    c + egui::vec2(1.4, -4.5),
+                    c + egui::vec2(2.6, -2.5),
+                    c + egui::vec2(0., 0.),
+                    c + egui::vec2(0., 2.),
+                ],
+                s,
+            ));
+            p.circle_filled(c + egui::vec2(0., 4.6), 1.2, color);
+        }
+        "camera_previous" | "camera_next" => {
+            let sign = if kind == "camera_next" { 1. } else { -1. };
+            let at = |x: f32, y: f32| c + egui::vec2(x * sign, y);
+            p.circle_stroke(at(-2., 0.), 4.5, s);
+            p.add(egui::Shape::line(
+                vec![at(1., -6.5), at(7.5, 0.), at(1., 6.5)],
+                s,
+            ));
+            p.line_segment([at(7.5, 0.), at(-6., 0.)], s);
+        }
+        "camera_perspective" => {
+            let at = |x: f32, y: f32| c + egui::vec2(x, y);
+            p.add(egui::Shape::closed_line(
+                vec![at(-7., 7.), at(7., 7.), at(4., -6.), at(-4., -6.)],
+                s,
+            ));
+            p.line_segment([at(0., 7.), at(0., -6.)], Stroke::new(1.1, color));
+        }
+        "camera_parallel" => {
+            let at = |x: f32, y: f32| c + egui::vec2(x, y);
+            p.rect_stroke(
+                Rect::from_center_size(c, egui::vec2(12., 12.)),
+                0,
+                s,
+                egui::StrokeKind::Inside,
+            );
+            p.line_segment([at(-6., -1.), at(6., -1.)], Stroke::new(1.1, color));
+            p.line_segment([at(0., -6.), at(0., 6.)], Stroke::new(1.1, color));
+        }
+        "x_ray" => {
+            let at = |x: f32, y: f32| c + egui::vec2(x, y);
+            p.rect_filled(
+                Rect::from_center_size(at(-1.5, 1.5), egui::vec2(11., 11.)),
+                0,
+                color.gamma_multiply(0.2),
+            );
+            p.rect_stroke(
+                Rect::from_center_size(at(-1.5, 1.5), egui::vec2(11., 11.)),
+                0,
+                s,
+                egui::StrokeKind::Inside,
+            );
+            p.rect_stroke(
+                Rect::from_center_size(at(2., -2.), egui::vec2(11., 11.)),
+                0,
+                Stroke::new(1.1, color.gamma_multiply(0.7)),
+                egui::StrokeKind::Inside,
+            );
+        }
+        "back_edges" => {
+            let at = |x: f32, y: f32| c + egui::vec2(x, y);
+            p.rect_stroke(
+                Rect::from_center_size(at(-1.5, 1.5), egui::vec2(11., 11.)),
+                0,
+                s,
+                egui::StrokeKind::Inside,
+            );
+            for (a, b) in [
+                (at(-1.5, -4.), at(3.5, -7.)),
+                (at(3.5, -7.), at(3.5, 3.)),
+                (at(-1.5, 6.5), at(3.5, 3.)),
+            ] {
+                p.line_segment([a, b], Stroke::new(1.1, color.gamma_multiply(0.65)));
+            }
+        }
+        "large_tool_set" => {
+            let at = |x: f32, y: f32| c + egui::vec2(x, y);
+            for x in [-4., 4.] {
+                for y in [-5., 0., 5.] {
+                    p.rect_stroke(
+                        Rect::from_center_size(at(x, y), egui::vec2(5., 3.5)),
+                        1,
+                        s,
+                        egui::StrokeKind::Inside,
+                    );
+                }
+            }
         }
         _ => {}
     }

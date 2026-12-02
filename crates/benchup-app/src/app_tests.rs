@@ -518,14 +518,21 @@ impl Harness {
         // Interaction tests use an explicit, expanded legacy workspace so
         // control access and cached row positions do not depend on defaults.
         // Fresh-layout defaults and restoration have separate preference tests.
+        harness.app.general_settings.workspace_style = settings::WorkspaceStyle::BenchUpClassic;
+        harness.app.general_settings.left_toolbar = settings::LeftToolbarStyle::CompactRail;
+        harness
+            .app
+            .general_settings
+            .apply_shortcut_preset(settings::ShortcutPreset::BenchUp);
         use sidebar::InspectorSection::*;
         let order = [Outliner, EntityInfo, Units, Components, Tags, Display, View,
-            TimeCostEstimates, Materials, History];
+            TimeCostEstimates, Materials, History, Instructor];
         harness.app.inspector_order = order;
         for key in ["outliner", "entity_info", "units", "components", "tags",
             "display", "view", "time_cost_estimates", "materials", "history"] {
             sidebar::set_section_open(&harness.ctx, key, true);
         }
+        sidebar::set_section_open(&harness.ctx, "instructor", false);
         harness.frame(vec![], egui::Modifiers::NONE);
         harness.frame(vec![], egui::Modifiers::NONE);
         harness
@@ -2752,7 +2759,7 @@ fn render_snapshots(state: eframe::egui_wgpu::RenderState, audit: bool) {
                 vec![]
             };
             let cpu_start = std::time::Instant::now();
-            let mut output = ctx.run_test_ui(
+            let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(Rect::from_min_size(
                         Pos2::ZERO,
@@ -2897,7 +2904,7 @@ fn render_snapshots(state: eframe::egui_wgpu::RenderState, audit: bool) {
             assert_eq!(
                 &rgba[offset..offset + 3],
                 // The selected highlight is shaded by the view's key light.
-                &[192, 159, 142],
+                &[138, 165, 193],
                 "Selected face must render a filled interior"
             );
         }
@@ -3347,6 +3354,27 @@ fn push_pull_pointer_preview_numeric_commit_cancel_and_undo() {
 }
 
 #[test]
+fn nurbs_placement_and_control_drag_commit_separate_undo_steps() {
+    let mut h = Harness::new();
+    h.app.set_tool(Tool::NurbsSurface);
+    h.click(h.at(DVec3::ZERO));
+    h.click(h.at(DVec3::new(2., 2., 0.)));
+    let id = *h.app.selected.first().expect("created patch");
+    let original = h.app.doc.model.clone();
+    let control = original.objects[&id].nurbs.as_ref().unwrap().controls[1][1];
+    let start = h.at(control);
+    let end = start + egui::vec2(25., -15.);
+    h.pointer(start, egui::PointerButton::Primary, true, false);
+    h.frame(vec![egui::Event::PointerMoved(end)], egui::Modifiers::NONE);
+    h.pointer(end, egui::PointerButton::Primary, false, false);
+    assert_ne!(h.app.doc.model.objects[&id].nurbs, original.objects[&id].nurbs);
+    h.app.undo(&h.ctx,false);
+    assert_eq!(h.app.doc.model,original);
+    h.app.undo(&h.ctx,false);
+    assert!(!h.app.doc.model.objects.contains_key(&id));
+}
+
+#[test]
 fn push_pull_locked_axes_constrain_pointer_previews_and_typed_commits() {
     for (axis, key, input, distance) in [
         (Axis::X, Key::ArrowRight, "-2m", -2.),
@@ -3354,6 +3382,8 @@ fn push_pull_locked_axes_constrain_pointer_previews_and_typed_commits() {
         (Axis::Z, Key::ArrowUp, "2m", 2.),
     ] {
         let mut h = Harness::new();
+        // This scenario performs two independent pulls with the same lock.
+        h.app.general_settings.reset_axis_locks_on_action = false;
         let points = [
             DVec3::new(1., 1., 3.),
             DVec3::new(4., 1., 0.),
@@ -5129,6 +5159,93 @@ fn intersect_accepts_a_preselected_face_and_group_or_a_face_as_the_first_click()
     }
 }
 #[test]
+fn flip_copy_preserves_original_color_and_undo() {
+    let mut h = Harness::new();
+    let id = h.app.doc.model.add_block(DVec3::splat(2.), DVec3::ONE, "Block").unwrap();
+    h.app.doc.model.paint_object(id, [20, 84, 160]).unwrap();
+    let original = h.app.doc.model.clone();
+    h.app.selected.insert(id);
+    h.app.flip_world = true;
+    h.app.flip_copy = true;
+    h.app.apply_flip(Axis::X, &h.ctx);
+    assert_eq!(h.app.doc.model.objects.len(), 2);
+    assert!(!h.app.selected.contains(&id));
+    for v in original.vertices.values() {
+        assert_eq!(h.app.doc.model.vertices[&v.id].position, v.position);
+    }
+    assert_eq!(h.app.doc.model.face_colors.len(), 12);
+    assert_eq!(h.app.doc.model.selection_center(&h.app.selected).unwrap(), DVec3::new(-2.5, 2.5, 2.5));
+    h.app.undo(&h.ctx, false);
+    assert_eq!(h.app.doc.model, original);
+}
+
+#[test]
+fn flip_local_and_world_use_distinct_origins_and_axes() {
+    let mut h = Harness::new();
+    let id = h.app.doc.model.add_block(DVec3::new(3., 2., 0.), DVec3::new(4., 1., 1.), "Beam").unwrap();
+    h.app.selected.insert(id);
+    let center = h.app.doc.model.selection_center(&h.app.selected).unwrap();
+    h.app.doc.model.rotate_selection(&h.app.selected, center, DVec3::Z, 90.).unwrap();
+    let before = h.app.doc.model.clone();
+    let vertices = before.selection_vertices(&h.app.selected);
+    for world in [false, true] {
+        h.app.selected = BTreeSet::from([id]);
+        h.app.flip_world = world;
+        h.app.apply_flip(Axis::X, &h.ctx);
+        for id in &vertices {
+            let p = before.vertices[id].position;
+            let expected = if world { DVec3::new(-p.x, p.y, p.z) }
+                else { DVec3::new(p.x, 2.*center.y-p.y, p.z) };
+            assert!(h.app.doc.model.vertices[id].position.distance(expected) < 1e-6);
+        }
+        h.app.undo(&h.ctx, false);
+    }
+}
+
+#[test]
+fn apply_color_to_selection_paints_faces_and_groups() {
+    let mut h = Harness::new();
+    let face = properties_outline(&mut h.app.doc.model, &[DVec3::ZERO, DVec3::X, DVec3::Y]);
+    let group = h.app.doc.model.add_block(DVec3::splat(2.), DVec3::ONE, "Box").unwrap();
+    h.app.selected = [face, group].into();
+    h.app.doc.display.color_by_tag = true;
+    let before = h.app.doc.model.clone();
+    h.app.doc.model.paint_selection(&h.app.selected, [220, 32, 78]).unwrap();
+    h.app.finish_paint("Apply color", before.clone(), &h.ctx);
+    assert_eq!(h.app.doc.model.face_colors.len(), 7);
+    assert!(h.app.doc.model.face_colors.values().all(|c| *c == [220, 32, 78]));
+    assert!(!h.app.doc.display.color_by_tag);
+    assert_eq!(h.app.doc.display.face_style, benchup_core::FaceStyle::Materials);
+    h.app.undo(&h.ctx, false);
+    assert_eq!(h.app.doc.model, before);
+}
+
+#[test]
+fn flip_circle_about_picked_rim_and_undo() {
+    let mut h = Harness::new();
+    let rim: Vec<_> = (0..24).map(|i| {
+        let angle = std::f64::consts::TAU * i as f64 / 24.;
+        DVec3::new(angle.cos(), angle.sin(), 0.)
+    }).collect();
+    let face = properties_outline(&mut h.app.doc.model, &rim);
+    let other = h.app.doc.model.add_block(DVec3::splat(3.), DVec3::ONE, "Other").unwrap();
+    h.app.fit(&h.ctx);
+    h.app.selected = BTreeSet::from([face]);
+    h.app.start_solid_tool(Tool::Flip, &h.ctx);
+    let before = h.app.doc.model.clone();
+    let rim_pixel = h.at(DVec3::X);
+    h.pointer(rim_pixel, egui::PointerButton::Primary, true, true);
+    h.pointer(rim_pixel, egui::PointerButton::Primary, false, true);
+    assert!(h.app.flip_origin.unwrap().distance(DVec3::X) < 1e-5);
+    h.key(Key::ArrowRight);
+    let center = h.app.doc.model.selection_center(&h.app.selected).unwrap();
+    assert!(center.distance(DVec3::X * 2.) < 1e-5);
+    assert_eq!(h.app.doc.model.object_contents(other), before.object_contents(other));
+    h.app.undo(&h.ctx, false);
+    assert_eq!(h.app.doc.model, before);
+}
+
+#[test]
 fn flip_uses_keyboard_inspector_and_clickable_planes_without_detaching_objects() {
     let mut h = Harness::new();
     let (a, _) = ui_solid_pair(&mut h);
@@ -5641,6 +5758,7 @@ fn sidebar_headers_dock_and_rejoin_in_memory_and_keep_their_disclosure_state() {
             InspectorSection::TimeCostEstimates,
             InspectorSection::Materials,
             InspectorSection::History,
+            InspectorSection::Instructor,
         ]
     );
     let order = h.app.inspector_order;
@@ -6701,4 +6819,245 @@ fn space_mouse_fit_button_frames_the_model() {
     h.app.space_mouse.inject(space_mouse::Axes::default(), 1 << 1);
     h.frame(vec![], egui::Modifiers::NONE);
     assert!(h.app.doc.camera.target.abs_diff_eq(DVec3::ZERO, 1e-6));
+}
+
+#[test]
+fn sketchup_pro_defaults_render_8_menus_top_toolbar_large_tool_set_and_default_tray() {
+    let ctx = egui::Context::default();
+    apply(&ctx);
+    ctx.style_mut_of(ctx.theme(), |style| style.animation_time = 0.);
+    let mut h = Harness {
+        ctx,
+        app: BenchUpApp::with_document(Document::default(), None, true),
+        time: 0.,
+        size: egui::vec2(1440., 900.),
+        maximized: false,
+    };
+    assert_eq!(
+        h.app.general_settings.workspace_style,
+        settings::WorkspaceStyle::SketchUpPro
+    );
+    assert_eq!(
+        h.app.general_settings.left_toolbar,
+        settings::LeftToolbarStyle::LargeToolSet
+    );
+    assert_eq!(
+        h.app.general_settings.shortcut_preset,
+        settings::ShortcutPreset::SketchUp
+    );
+    h.frame(vec![], egui::Modifiers::NONE);
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    for label in [
+        "File",
+        "Edit",
+        "View",
+        "Camera",
+        "Draw",
+        "Tools",
+        "Window",
+        "Help",
+        "Default Tray",
+        "Entity Info",
+        "Styles",
+        "Instructor",
+    ] {
+        text_position(&output, label);
+    }
+    let close = h.click(egui::pos2(1440. - 34., 32.));
+    assert_eq!(window_commands(&close), &[egui::ViewportCommand::Close]);
+}
+
+#[test]
+fn pan_zoom_tools_camera_history_and_sketchup_shortcuts() {
+    let ctx = egui::Context::default();
+    apply(&ctx);
+    ctx.style_mut_of(ctx.theme(), |style| style.animation_time = 0.);
+    let mut h = Harness {
+        ctx,
+        app: BenchUpApp::with_document(Document::default(), None, true),
+        time: 0.,
+        size: egui::vec2(1440., 900.),
+        maximized: false,
+    };
+    let edge = h
+        .app
+        .doc
+        .model
+        .add_edge(DVec3::ZERO, DVec3::new(2., 2., 0.))
+        .unwrap();
+    h.frame(vec![], egui::Modifiers::NONE);
+    h.frame(vec![], egui::Modifiers::NONE);
+
+    // Pan tool (H)
+    h.key(Key::H);
+    assert_eq!(h.app.tool, Tool::Pan);
+    let start_cam = h.app.doc.camera.clone();
+    let center = h.app.viewport.center();
+    h.pointer(center, egui::PointerButton::Primary, true, false);
+    h.frame(
+        vec![egui::Event::PointerMoved(center + egui::vec2(80., 30.))],
+        egui::Modifiers::NONE,
+    );
+    h.pointer(
+        center + egui::vec2(80., 30.),
+        egui::PointerButton::Primary,
+        false,
+        false,
+    );
+    assert_ne!(h.app.doc.camera.target, start_cam.target);
+    assert_eq!(h.app.camera_back.len(), 1);
+
+    // Zoom tool (Z): drag up zooms in
+    h.key(Key::Z);
+    assert_eq!(h.app.tool, Tool::Zoom);
+    let before_zoom = h.app.doc.camera.distance;
+    h.pointer(center, egui::PointerButton::Primary, true, false);
+    h.frame(
+        vec![egui::Event::PointerMoved(center + egui::vec2(0., -60.))],
+        egui::Modifiers::NONE,
+    );
+    h.pointer(
+        center + egui::vec2(0., -60.),
+        egui::PointerButton::Primary,
+        false,
+        false,
+    );
+    assert!(h.app.doc.camera.distance < before_zoom);
+    let after_zoom_cam = h.app.doc.camera.clone();
+
+    // Alt+Left / Alt+Right camera history
+    h.frame(
+        vec![egui::Event::Key {
+            key: Key::ArrowLeft,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::ALT,
+        }],
+        egui::Modifiers::ALT,
+    );
+    assert_ne!(h.app.doc.camera, after_zoom_cam);
+    h.frame(
+        vec![egui::Event::Key {
+            key: Key::ArrowRight,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::ALT,
+        }],
+        egui::Modifiers::ALT,
+    );
+    assert_eq!(h.app.doc.camera, after_zoom_cam);
+
+    // Shift+Z Zoom Extents
+    h.frame(
+        vec![egui::Event::Key {
+            key: Key::Z,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::SHIFT,
+        }],
+        egui::Modifiers::SHIFT,
+    );
+    assert!(h.app.doc.camera.target.abs_diff_eq(DVec3::new(1., 1., 0.), 1e-6));
+
+    // K toggles Back Edges
+    assert!(!h.app.doc.display.back_edges);
+    h.key(Key::K);
+    assert!(h.app.doc.display.back_edges);
+
+    // G opens Make Component in SketchUp preset
+    h.app.selected = BTreeSet::from([edge]);
+    h.key(Key::G);
+    assert!(h.app.object_creation.as_ref().is_some_and(|c| c.component));
+}
+
+#[test]
+fn instructor_updates_with_active_tool() {
+    let ctx = egui::Context::default();
+    apply(&ctx);
+    let mut app = BenchUpApp::with_document(Document::default(), None, true);
+    for (tool, expected_text) in [
+        (Tool::Select, "Select"),
+        (Tool::PushPull, "Push/Pull"),
+        (Tool::Move, "Move"),
+        (Tool::Pan, "Pan"),
+        (Tool::Zoom, "Zoom"),
+    ] {
+        app.set_tool(tool);
+        let mut output = ctx.run_test_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(320., 600.))),
+                ..Default::default()
+            },
+            |ui| app.instructor_contents(ui),
+        );
+        output.textures_delta.clear();
+        let mut found = false;
+        fn contains(shape: &egui::Shape, needle: &str) -> bool {
+            match shape {
+                egui::Shape::Text(text) => text.galley.job.text == needle,
+                egui::Shape::Vec(shapes) => shapes.iter().any(|s| contains(s, needle)),
+                _ => false,
+            }
+        }
+        for shape in &output.shapes {
+            if contains(&shape.shape, expected_text) {
+                found = true;
+            }
+        }
+        assert!(found, "Instructor missing {expected_text}");
+    }
+}
+
+#[test]
+fn preselected_transforms_commit_one_drag_and_undo() {
+    for tool in [Tool::Move, Tool::Rotate, Tool::Scale] {
+        let mut h = Harness::new();
+        let id = h.app.doc.model.add_block(DVec3::ZERO, DVec3::ONE, "Block").unwrap();
+        h.app.doc.camera.set_standard_view(benchup_core::StandardView::Top);
+        h.app.fit(&h.ctx);
+        h.app.selected.insert(id);
+        h.app.set_tool(tool);
+        h.frame(vec![], egui::Modifiers::NONE);
+        let before = h.app.doc.model.clone();
+        let start = h.at(DVec3::ONE);
+        let end = h.at(DVec3::new(0.3, 1.3, 1.));
+        h.pointer(start, egui::PointerButton::Primary, true, false);
+        h.frame(vec![egui::Event::PointerMoved(end)], egui::Modifiers::NONE);
+        assert!(h.app.modeling.is_some(), "{tool:?} drag did not start");
+        h.pointer(end, egui::PointerButton::Primary, false, false);
+        assert!(h.app.modeling.is_none(), "{tool:?} drag did not finish");
+        assert_ne!(h.app.doc.model, before, "{tool:?}");
+        h.app.undo(&h.ctx, false);
+        assert_eq!(h.app.doc.model, before);
+    }
+}
+
+#[test]
+fn consecutive_transform_drags_pick_the_new_object() {
+    for tool in [Tool::Move, Tool::Rotate, Tool::Scale] {
+        let mut h = Harness::new();
+        let first = h.app.doc.model.add_block(DVec3::ZERO, DVec3::ONE, "A").unwrap();
+        let offset = DVec3::X * 3.;
+        let second = h.app.doc.model.add_block(offset, DVec3::ONE, "B").unwrap();
+        h.app.doc.camera.set_standard_view(benchup_core::StandardView::Top);
+        h.app.fit(&h.ctx);
+        h.app.selected.insert(first);
+        h.app.set_tool(tool);
+        h.frame(vec![], egui::Modifiers::NONE);
+        for (target, origin, other) in [(first, DVec3::ZERO, second), (second, offset, first)] {
+            let original_other = h.app.doc.model.object_contents(other).unwrap();
+            let original_target = h.app.doc.model.object_contents(target).unwrap();
+            let start = h.at(origin + DVec3::ONE);
+            let end = h.at(origin + DVec3::new(0.3, 1.3, 1.));
+            h.pointer(start, egui::PointerButton::Primary, true, false);
+            h.frame(vec![egui::Event::PointerMoved(end)], egui::Modifiers::NONE);
+            h.pointer(end, egui::PointerButton::Primary, false, false);
+            assert_eq!(h.app.selected, BTreeSet::from([target]), "{tool:?}");
+            assert_ne!(h.app.doc.model.object_contents(target).unwrap(), original_target);
+            assert_eq!(h.app.doc.model.object_contents(other).unwrap(), original_other);
+        }
+    }
 }

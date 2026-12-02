@@ -377,3 +377,158 @@ pub fn box_select_with_state(
     );
     selected
 }
+
+/// Multi-click selection stays within the current editing scope. Faces may have
+/// inner loops, so a bounding edge can also be the rim of an opening.
+pub fn adjacent_geometry(model: &Model, hit: u64, connected: bool) -> BTreeSet<u64> {
+    let mut result = BTreeSet::from([hit]);
+    if !model.faces.contains_key(&hit) && !model.edges.contains_key(&hit) {
+        return result;
+    }
+    let visible = model.selectable_entities();
+    let pair = |a: u64, b: u64| (a.min(b), a.max(b));
+    let boundary = |face: &crate::Face| {
+        std::iter::once(&face.vertices)
+            .chain(&face.holes)
+            .flat_map(|ring| {
+                ring.iter()
+                    .copied()
+                    .zip(ring.iter().copied().cycle().skip(1))
+            })
+            .map(|(a, b)| pair(a, b))
+            .collect::<BTreeSet<_>>()
+    };
+    if !connected {
+        if let Some(face) = model.faces.get(&hit) {
+            let rim = boundary(face);
+            result.extend(
+                model
+                    .edges
+                    .values()
+                    .filter(|e| visible.contains(&e.id) && rim.contains(&pair(e.a, e.b)))
+                    .map(|e| e.id),
+            );
+        } else if let Some(edge) = model.edges.get(&hit) {
+            result.extend(
+                model
+                    .faces
+                    .values()
+                    .filter(|f| {
+                        visible.contains(&f.id) && boundary(f).contains(&pair(edge.a, edge.b))
+                    })
+                    .map(|f| f.id),
+            );
+        }
+        return result;
+    }
+    let mut incident = std::collections::BTreeMap::<u64, Vec<u64>>::new();
+    let vertices = |id: u64| -> Vec<u64> {
+        if let Some(e) = model.edges.get(&id) {
+            vec![e.a, e.b]
+        } else if let Some(f) = model.faces.get(&id) {
+            f.vertices
+                .iter()
+                .chain(f.holes.iter().flatten())
+                .copied()
+                .collect()
+        } else {
+            Vec::new()
+        }
+    };
+    for id in visible {
+        for v in vertices(id) {
+            incident.entry(v).or_default().push(id);
+        }
+    }
+    let mut pending = vec![hit];
+    while let Some(id) = pending.pop() {
+        for v in vertices(id) {
+            for neighbor in incident.remove(&v).into_iter().flatten() {
+                if result.insert(neighbor) {
+                    pending.push(neighbor);
+                }
+            }
+        }
+    }
+    result
+}
+
+/// A crossing window accepts any visible portion of an entity and returns its
+/// selectable owner in the current edit context.
+pub fn crossing_select_with_state(
+    model: &Model,
+    camera: &Camera,
+    size: DVec2,
+    start: DVec2,
+    end: DVec2,
+    include_guides: bool,
+    state: impl Fn(u64) -> (bool, Option<u64>),
+) -> BTreeSet<u64> {
+    let lo = start.min(end);
+    let hi = start.max(end);
+    let view = camera.view(size);
+    let ray = view.ray((lo + hi) * 0.5);
+    let segment = |a, b| {
+        view.segment(a, b)
+            .is_some_and(|(a, b)| intersects_rect(a, b, lo, hi))
+    };
+    let mut result = BTreeSet::new();
+    let mut record = |id, hit: &dyn Fn() -> bool| {
+        if let (false, Some(owner)) = state(id)
+            && !result.contains(&owner)
+            && hit()
+        {
+            result.insert(owner);
+        }
+    };
+    for e in model.edges.values() {
+        record(e.id, &|| {
+            segment(model.vertices[&e.a].position, model.vertices[&e.b].position)
+        });
+    }
+    for f in model.faces.values() {
+        record(f.id, &|| {
+            for ring in std::iter::once(&f.vertices).chain(&f.holes) {
+                if ring
+                    .iter()
+                    .zip(ring.iter().cycle().skip(1))
+                    .any(|(a, b)| segment(model.vertices[a].position, model.vertices[b].position))
+                {
+                    return true;
+                }
+            }
+            // A selection window can lie completely inside a face, with no edge crossing.
+            model.face_hit(f, ray).is_some()
+        });
+    }
+    for d in model.dimensions.values() {
+        record(d.id, &|| {
+            let [a, b, c, d] = d.layout(model);
+            segment(a, c) || segment(c, d) || segment(d, b)
+        });
+    }
+    for t in model.texts.values() {
+        record(t.id, &|| {
+            let [a, b] = t.layout(model);
+            segment(a, b)
+                || view.project(b).is_some_and(|p| {
+                    let half = t.label_size() * 0.5;
+                    (p + half).cmpge(lo).all() && (p - half).cmple(hi).all()
+                })
+        });
+    }
+    if include_guides {
+        for (&id,g) in &model.guides {
+            record(id, &|| {
+                if g.direction.is_some() {
+                    g.screen_segment(camera, size)
+                        .is_some_and(|(a, b)| intersects_rect(a, b, lo, hi))
+                } else {
+                    view.project(g.origin)
+                        .is_some_and(|p| p.cmpge(lo).all() && p.cmple(hi).all())
+                }
+            });
+        }
+    }
+    result
+}

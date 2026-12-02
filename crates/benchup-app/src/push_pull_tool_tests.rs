@@ -256,3 +256,95 @@ fn flat_face_starts_with_zero_pull_depth() {
     let plane = benchup_core::faces::plane(&h.app.doc.model, &h.app.doc.model.faces[&face].vertices).unwrap();
     assert!(BenchUpApp::push_pull_depth(&h.app.doc.model, face, plane.origin, plane.normal).abs() < 1e-7);
 }
+
+#[test]
+fn push_pull_click_drag_release_commits_on_pointer_release() {
+    let (mut h, _) = block();
+    let before = h.app.doc.model.clone();
+    let start = h.at(DVec3::new(2., 2., 2.));
+    let end = h.at(DVec3::new(2., 2., 3.2));
+    h.pointer(start, egui::PointerButton::Primary, true, false);
+    h.frame(vec![egui::Event::PointerMoved(end)], egui::Modifiers::NONE);
+    assert!(h.app.modeling.as_ref().is_some_and(|e| e.preview.is_some()));
+    h.pointer(end, egui::PointerButton::Primary, false, false);
+    assert!(h.app.modeling.is_none());
+    assert_ne!(h.app.doc.model, before);
+    h.app.doc.model.validate().unwrap();
+    assert!(h.app.last_push_pull.is_some_and(|v| v > 0.1));
+    assert!(h.app.doc.model.bounds().unwrap().1.z > 2.1);
+    h.app.undo(&h.ctx, false);
+    assert_eq!(h.app.doc.model, before);
+}
+
+#[test]
+fn push_pull_double_click_repeats_last_distance() {
+    let mut h = Harness::new();
+    h.app.doc.snap_to_geometry = false;
+    h.app.doc.snap_to_axes = false;
+    for offset_x in [0.0, 5.0] {
+        let pts = [
+            DVec3::new(offset_x, 0., 0.),
+            DVec3::new(offset_x + 3., 0., 0.),
+            DVec3::new(offset_x + 3., 3., 0.),
+            DVec3::new(offset_x, 3., 0.),
+        ];
+        for i in 0..4 {
+            h.app.doc.model.add_edge(pts[i], pts[(i + 1) % 4]).unwrap();
+        }
+    }
+    h.app.doc.camera.fit(h.app.doc.model.bounds(), dv(h.app.viewport.size()));
+    h.app.set_tool(Tool::PushPull);
+    h.click(h.at(DVec3::new(1.5, 1.5, 0.)));
+    modeling_number(&mut h, "1.2m");
+    assert!((h.app.last_push_pull.unwrap() - 1.2).abs() < 1e-6);
+
+    let b = h.at(DVec3::new(6.5, 1.5, 0.));
+    h.click(b);
+    h.click(b);
+    assert!(h.app.modeling.is_none());
+    let elevated = h
+        .app
+        .doc
+        .model
+        .vertices
+        .values()
+        .filter(|v| (v.position.z - 1.2).abs() < 1e-5)
+        .count();
+    assert_eq!(elevated, 8);
+    h.app.doc.model.validate().unwrap();
+}
+
+#[test]
+fn push_pull_post_commit_vcb_override_amends_last_edit() {
+    let (mut h, _) = block();
+    let at = h.at(DVec3::new(2., 2., 2.));
+    h.click(at);
+    modeling_number(&mut h, "1m");
+    assert_eq!(h.app.doc.history.position(), 1);
+    assert!((h.app.doc.model.bounds().unwrap().1.z - 3.0).abs() < 1e-5);
+
+    modeling_number(&mut h, "2.5m");
+    assert_eq!(h.app.doc.history.position(), 1);
+    assert!((h.app.doc.model.bounds().unwrap().1.z - 4.5).abs() < 1e-5);
+    h.app.doc.model.validate().unwrap();
+}
+
+#[test]
+fn push_pull_grazing_top_view_stays_finite_and_extrudes() {
+    let mut h = Harness::new();
+    modeling_rectangle(&mut h);
+    h.app.doc.camera.set_standard_view(benchup_core::StandardView::Top);
+    h.app.fit(&h.ctx);
+    h.app.set_tool(Tool::PushPull);
+    h.app.doc.snap_to_geometry = false;
+    h.app.doc.snap_to_axes = false;
+    let start = h.at(DVec3::new(2., 2., 0.));
+    h.click(start);
+    h.frame(
+        vec![egui::Event::PointerMoved(start + egui::vec2(0., -60.))],
+        egui::Modifiers::NONE,
+    );
+    let edit = h.app.modeling.as_ref().unwrap();
+    assert!(edit.value.is_finite() && edit.value > 0.05);
+    assert!(edit.preview.is_some());
+}

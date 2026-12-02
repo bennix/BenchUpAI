@@ -256,10 +256,16 @@
       <div class="loading-progress" role="progressbar" aria-labelledby="loading-label"></div>
     </div>
     <script id="startup-messages">
-      fetch("assets/i18n/en.json")
+      let startupLocale = "en";
+      try {
+        if (localStorage.getItem("benchup.language.v1") === "zh") startupLocale = "zh";
+      } catch { /* Storage can be disabled in private browsing. */ }
+      if (document.documentElement) document.documentElement.lang = startupLocale === "zh" ? "zh-CN" : "en";
+      fetch(`assets/i18n/${startupLocale}.json`)
         .then(response => response.ok ? response.json() : null)
         .then(messages => {
-          if (!messages) return;
+          if (!messages || (document.documentElement &&
+              document.documentElement.lang !== (startupLocale === "zh" ? "zh-CN" : "en"))) return;
           document.getElementById("benchup-canvas")
             .setAttribute("aria-label", messages["web.canvas_label"]);
           // The app owns the title and any error as soon as it leaves the loading screen.

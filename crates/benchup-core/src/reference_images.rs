@@ -203,6 +203,7 @@ impl Model {
                 stock_material_id: None,
                 outliner_order: None,
                 transform: Some(Default::default()),
+                nurbs: None,
                 grain_axis: None,
                 definition_entities: Default::default(),
             },

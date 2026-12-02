@@ -55,12 +55,12 @@ impl BenchUpApp {
         });
         let response = ui
             .add(
-                egui::Button::new((icon, "Walk"))
+                egui::Button::new((icon, tr!("tools.walk")))
                     .min_size(egui::vec2(0., 32.))
                     .selected(self.tool == Tool::Walk),
             )
             .on_hover_text(
-                "Walk through the model. Click a floor face to place yourself at eye level.",
+                tr!("walk.button_hint"),
             );
         if response.clicked() {
             response.surrender_focus();
@@ -118,10 +118,10 @@ impl BenchUpApp {
         match self.walk.person.as_ref() {
             None => Tool::Walk.instructions(),
             Some(person) if person.sitting => {
-                "Seated · Move mouse to look (180°) · Alt: stand · Tab: sidebar · Escape: exit Walk"
+                tr!("walk.seated")
             }
             Some(_) => {
-                "WASD / arrows: walk · Move mouse to look · Shift: crouch · Space: jump · Alt: sit · Tab: sidebar · Escape: exit Walk"
+                tr!("walk.moving")
             }
         }
     }
@@ -237,11 +237,11 @@ impl BenchUpApp {
         };
         let hit = picking.nearest_unscoped(faces, entities, ray);
         let Some((id, _, point)) = hit else {
-            self.say(ctx, "Click a floor face to place the walking person.");
+            self.say(ctx, tr!("walk.place"));
             return;
         };
         if faces.get(id).normal.z.abs() + 1e-10 < std::f64::consts::FRAC_1_SQRT_2 {
-            self.say(ctx, "Choose a floor or a slope of 45° or less.");
+            self.say(ctx, tr!("walk.slope"));
             return;
         }
         let settings = &self.general_settings.walk;
@@ -254,7 +254,7 @@ impl BenchUpApp {
         ) else {
             self.say(
                 ctx,
-                "There is not enough space here for the configured body size and eye height.",
+                tr!("walk.clearance"),
             );
             return;
         };
@@ -337,7 +337,7 @@ impl BenchUpApp {
                 self.walk.person = None;
                 self.say(
                     ctx,
-                    "The new body dimensions do not fit here. Click a floor face to reposition.",
+                    tr!("walk.reposition"),
                 );
             }
             self.walk.settings = Some(self.general_settings.walk.clone());
@@ -366,7 +366,7 @@ impl BenchUpApp {
         if alt && !self.walk.alt_down {
             if !person.toggle_sit(&self.walk.world, &settings) {
                 self.notice = Some((
-                    "Cannot change posture here: check head clearance and floor support.".into(),
+                    tr!("walk.posture").into(),
                     now + 5.,
                 ));
             }

@@ -71,6 +71,7 @@ jobs:
 
     env:
       TAG_NAME: ${{ github.ref_name }}
+      BENCHUP_DMG_SIGNING: 1
       BENCHUP_REQUIRE_SIGNING: ${{ vars.BENCHUP_REQUIRE_SIGNING || vars.KETCHUP_REQUIRE_SIGNING }}
       AZURE_CREDENTIALS: ${{ secrets.AZURE_CREDENTIALS }}
       WINDOWS_AZURE_SIGNING: ${{ secrets.WINDOWS_AZURE_SIGNING }}
@@ -89,7 +90,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
             build-essential pkg-config libx11-dev libxcb1-dev \
-            libxkbcommon-dev libwayland-dev libegl1-mesa-dev libudev-dev
+            libxkbcommon-dev libwayland-dev libegl1-mesa-dev libudev-dev libssl-dev rpm ruby ruby-dev
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -147,6 +148,14 @@ jobs:
 
       - name: Create installer and update feed
         run: python scripts/desktop_release.py package --tag "$TAG_NAME" --platform "${{ matrix.platform }}"
+
+      - name: Install Linux native packaging tool
+        if: runner.os == 'Linux'
+        run: sudo gem install fpm --no-document
+
+      - name: Create DEB, RPM and DMG downloads
+        if: runner.os != 'Windows'
+        run: python scripts/package_native.py --platform "${{ matrix.platform }}" --version "${TAG_NAME#v}"
 
       - name: Remove temporary macOS keychain
         if: always() && runner.os == 'macOS'

@@ -430,3 +430,26 @@ fn document_round_trip_and_corruption_validation() {
     doc.model.vertices.clear();
     assert!(Document::from_json(&serde_json::to_string(&doc).unwrap()).is_err());
 }
+
+#[test]
+fn sketchup_multi_click_and_crossing_stay_in_the_editing_context() {
+    let mut model=Model::default();
+    let points=[DVec3::ZERO,DVec3::X,DVec3::X+DVec3::Y,DVec3::Y];
+    for i in 0..4 { model.add_edge(points[i],points[(i+1)%4]).unwrap(); }
+    let face=*model.faces.keys().next().unwrap();
+    let first=*model.edges.keys().next().unwrap();
+    let rim=model.edges.keys().copied().chain([face]).collect::<BTreeSet<_>>();
+    let branch=model.add_edge(DVec3::Y,2.*DVec3::Y).unwrap();
+    let detached=model.add_edge(DVec3::X*3.,DVec3::X*4.).unwrap();
+    assert_eq!(selection::adjacent_geometry(&model,face,false),rim);
+    assert_eq!(selection::adjacent_geometry(&model,first,false),[first,face].into());
+    let mut connected=rim;connected.insert(branch);
+    assert_eq!(selection::adjacent_geometry(&model,first,true),connected);
+    let camera=Camera::default();let size=DVec2::new(1000.,700.);
+    let center=camera.project(DVec3::new(0.5,0.5,0.),size).unwrap();
+    let cross=|m:&Model|selection::crossing_select_with_state(m,&camera,size,center+DVec2::ONE,center-DVec2::ONE,true,|id|(m.is_hidden(id),m.entity_in_context(id)));
+    assert_eq!(cross(&model),[face].into());
+    let group=model.make_object(&connected,false,"Patch").unwrap();
+    assert_eq!(cross(&model),[group].into());
+    assert!(!cross(&model).contains(&detached));
+}

@@ -41,6 +41,7 @@ fn selection_slides_and_settles_without_delaying_tool_activation() {
     apply(&ctx);
     ctx.style_mut_of(ctx.theme(), |s| s.animation_time = 0.14);
     let mut app = BenchUpApp::with_document(Document::default(), None, true);
+    app.general_settings.left_toolbar = settings::LeftToolbarStyle::CompactRail;
     let start = frame(&ctx, &mut app, 0.);
     app.set_tool(Tool::PushPull);
     let first = frame(&ctx, &mut app, 0.01);
@@ -68,6 +69,7 @@ fn zero_duration_selection_snaps_and_nested_tools_share_their_slot() {
     apply(&ctx);
     ctx.style_mut_of(ctx.theme(), |s| s.animation_time = 0.);
     let mut app = BenchUpApp::with_document(Document::default(), None, true);
+    app.general_settings.left_toolbar = settings::LeftToolbarStyle::CompactRail;
     let start = frame(&ctx, &mut app, 0.);
     app.set_tool(Tool::PushPull);
     let end = frame(&ctx, &mut app, 0.01);
@@ -89,6 +91,7 @@ fn image_appears_after_text_and_shares_its_toolbar_slot() {
     apply(&ctx);
     ctx.style_mut_of(ctx.theme(), |s| s.animation_time = 0.);
     let mut app = BenchUpApp::with_document(Document::default(), None, true);
+    app.general_settings.left_toolbar = settings::LeftToolbarStyle::CompactRail;
     app.set_tool(Tool::Rectangle);
     app.set_tool(Tool::Text);
     let text_slot = frame(&ctx, &mut app, 0.);

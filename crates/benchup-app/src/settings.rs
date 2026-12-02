@@ -22,15 +22,17 @@ pub(super) enum Section {
 }
 
 impl Section {
-    const GROUPS: [(&'static str, &'static [Self]); 4] = [
-        (tr!("settings.workspace"), &[Self::Units, Self::Grid, Self::Colors]),
-        (tr!("settings.controls"), &[Self::Navigation, Self::Shortcuts, Self::Tools]),
-        (
-            tr!("settings.materials_estimates"),
-            &[Self::StockPricing, Self::SurfaceTreatment],
-        ),
-        (tr!("settings.system"), &[Self::Diagnostics, Self::Rendering]),
-    ];
+    fn groups() -> [(&'static str, &'static [Self]); 4] {
+        [
+            (tr!("settings.workspace"), &[Self::Units, Self::Grid, Self::Colors]),
+            (tr!("settings.controls"), &[Self::Navigation, Self::Shortcuts, Self::Tools]),
+            (
+                tr!("settings.materials_estimates"),
+                &[Self::StockPricing, Self::SurfaceTreatment],
+            ),
+            (tr!("settings.system"), &[Self::Diagnostics, Self::Rendering]),
+        ]
+    }
     #[cfg(test)]
     const ALL: [Self; 10] = [
         Self::Units,
@@ -114,7 +116,7 @@ impl Section {
     }
 }
 
-pub(super) const TOOLS: [(Tool, &str); 18] = [
+pub(super) const TOOLS: [(Tool, &str); 20] = [
     (Tool::Select, "Space"),
     (Tool::Line, "L"),
     (Tool::Rectangle, "R"),
@@ -134,10 +136,59 @@ pub(super) const TOOLS: [(Tool, &str); 18] = [
     // Append to preserve the indices of saved custom shortcuts.
     (Tool::Rotate, "Q"),
     (Tool::Image, "J"),
+    (Tool::Pan, "H"),
+    (Tool::Zoom, "Z"),
 ];
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum WorkspaceStyle {
+    #[default]
+    SketchUpPro,
+    BenchUpClassic,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum LeftToolbarStyle {
+    #[default]
+    LargeToolSet,
+    CompactRail,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ShortcutPreset {
+    #[default]
+    SketchUp,
+    BenchUp,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub(super) struct ToolbarPreferences {
+    pub principal: bool,
+    pub views: bool,
+    pub styles: bool,
+    pub shadows: bool,
+}
+
+impl Default for ToolbarPreferences {
+    fn default() -> Self {
+        Self {
+            principal: true,
+            views: true,
+            styles: true,
+            shadows: true,
+        }
+    }
+}
+
 const DEFAULT_LANGUAGE: &str = "en";
-const LANGUAGES: &[(&str, &str)] = &[(DEFAULT_LANGUAGE, tr!("settings.language_english"))];
+const LANGUAGES: &[(&str, &str)] = &[
+    ("en", "English"),
+    ("zh", "简体中文"),
+];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub(super) enum NavigationType {
@@ -149,8 +200,8 @@ pub(super) enum NavigationType {
 impl NavigationType {
     fn label(self) -> &'static str {
         match self {
-            Self::MouseTrackpad => "Mouse/Trackpad",
-            Self::SpaceMouse => "3D Mouse",
+            Self::MouseTrackpad => tr!("settings.mouse_trackpad"),
+            Self::SpaceMouse => tr!("settings.space_mouse"),
         }
     }
 }
@@ -160,6 +211,7 @@ impl NavigationType {
 pub(super) struct GeneralSettings {
     pub section: Section,
     pub language: String,
+    pub zenmux: zenmux::Preferences,
     pub navigation_type: NavigationType,
     pub orbit_speed: f64,
     pub pan_speed: f64,
@@ -173,15 +225,21 @@ pub(super) struct GeneralSettings {
     pub auto_group_new_shapes: bool,
     pub show_fps: bool,
     pub default_units: benchup_core::UnitSettings,
+    pub workspace_style: WorkspaceStyle,
+    pub left_toolbar: LeftToolbarStyle,
+    pub toolbars: ToolbarPreferences,
+    pub shortcut_preset: ShortcutPreset,
     pub tool_keys: Vec<String>,
     pub stock: stock_settings::Settings,
 }
 
 impl Default for GeneralSettings {
     fn default() -> Self {
+        let shortcut_preset = ShortcutPreset::default();
         Self {
             section: Section::default(),
             language: DEFAULT_LANGUAGE.into(),
+            zenmux: Default::default(),
             navigation_type: NavigationType::default(),
             orbit_speed: 1.,
             pan_speed: 1.,
@@ -195,8 +253,12 @@ impl Default for GeneralSettings {
             auto_group_new_shapes: false,
             show_fps: false,
             default_units: Default::default(),
+            workspace_style: WorkspaceStyle::default(),
+            left_toolbar: LeftToolbarStyle::default(),
+            toolbars: ToolbarPreferences::default(),
+            shortcut_preset,
             stock: Default::default(),
-            tool_keys: TOOLS.iter().map(|(_, key)| key.to_string()).collect(),
+            tool_keys: Self::preset_keys(shortcut_preset),
         }
     }
 }
@@ -283,8 +345,24 @@ impl GeneralSettings {
                 .enumerate()
                 .any(|(i, key)| !valid_tool_key(key) || self.tool_keys[..i].contains(key))
         {
-            self.tool_keys = Self::default().tool_keys;
+            self.tool_keys = Self::preset_keys(self.shortcut_preset);
         }
+    }
+
+    pub(super) fn preset_keys(preset: ShortcutPreset) -> Vec<String> {
+        let mut keys: Vec<String> = TOOLS.iter().map(|(_, key)| (*key).to_string()).collect();
+        if preset == ShortcutPreset::SketchUp {
+            // SketchUp reserves G for Make Component and uses N for Polygon.
+            if let Some(index) = TOOLS.iter().position(|(tool, _)| *tool == Tool::Polygon) {
+                keys[index] = "N".into();
+            }
+        }
+        keys
+    }
+
+    pub(super) fn apply_shortcut_preset(&mut self, preset: ShortcutPreset) {
+        self.shortcut_preset = preset;
+        self.tool_keys = Self::preset_keys(preset);
     }
 
     pub(super) fn tool_for_key(&self, key: Key) -> Option<Tool> {
@@ -329,7 +407,7 @@ impl BenchUpApp {
 
     fn navigation_settings_contents(&mut self, ui: &mut egui::Ui) {
         let navigation_type = &mut self.general_settings.navigation_type;
-        inspector_field(ui, "settings/navigation/type", "Navigation type", |ui| {
+        inspector_field(ui, "settings/navigation/type", tr!("settings.navigation_type"), |ui| {
             egui::ComboBox::from_id_salt("settings_navigation_type")
                 .width(ui.available_width())
                 .selected_text(navigation_type.label())
@@ -340,17 +418,17 @@ impl BenchUpApp {
                 })
                 .response
         });
-        ui.text_weak("Adjust navigation sensitivity for the selected device.");
+        ui.text_weak(tr!("settings.adjust_navigation_sensitivity"));
         let navigation_type = self.general_settings.navigation_type;
         if navigation_type == NavigationType::SpaceMouse {
             let space_mouse = &mut self.general_settings.space_mouse;
-            ui.checkbox(&mut space_mouse.enabled, "Enable 3D Mouse");
+            ui.checkbox(&mut space_mouse.enabled, tr!("settings.enable_3d_mouse"));
             #[cfg(target_arch = "wasm32")]
             ui.add_enabled_ui(space_mouse.enabled, |ui| {
                 if ui
                     .add_enabled(
                         self.space_mouse.browser_can_connect(),
-                        egui::Button::new("Connect 3D Mouse"),
+                        egui::Button::new(tr!("settings.connect_3d_mouse")),
                     )
                     .clicked()
                 {
@@ -358,7 +436,7 @@ impl BenchUpApp {
                 }
             });
             let status = if !space_mouse.enabled {
-                "Disabled".to_owned()
+                tr!("settings.disabled").to_owned()
             } else {
                 #[cfg(target_arch = "wasm32")]
                 {
@@ -367,19 +445,23 @@ impl BenchUpApp {
                 #[cfg(not(target_arch = "wasm32"))]
                 {
                     match self.space_mouse.device() {
-                        Some(device) => format!("Connected: {device}"),
-                        None => "No device detected".to_owned(),
+                        Some(device) => tr!("settings.connected_device", device = device),
+                        None => tr!("settings.no_device_detected").to_owned(),
                     }
                 }
             };
             ui.text_weak(status);
-            ui.text_weak("Tilt or twist the cap to orbit, slide it to pan, and push or pull it to zoom. The Fit button frames the model.");
+            ui.text_weak(tr!("settings.space_mouse_hint"));
         }
         let enabled = navigation_type == NavigationType::MouseTrackpad
             || self.general_settings.space_mouse.enabled;
         ui.add_enabled_ui(enabled, |ui| {
             ui.push_id(("settings/navigation/inversions", navigation_type), |ui| {
-                for (label, value) in ["Invert tilt and twist", "Invert pan", "Invert zoom"]
+                for (label, value) in [
+                    tr!("settings.invert_tilt_and_twist"),
+                    tr!("settings.invert_pan"),
+                    tr!("settings.invert_zoom"),
+                ]
                     .into_iter()
                     .zip(self.general_settings.navigation_inversions_mut())
                 {
@@ -419,6 +501,7 @@ impl BenchUpApp {
                                 .iter()
                                 .find(|&&(code, _)| code == language.as_str())
                                 .unwrap_or(&LANGUAGES[0]);
+                            let mut language_changed = false;
                             let picker = egui::ComboBox::from_id_salt("settings_language")
                                 .selected_text(selected.1)
                                 .show_ui(ui, |ui| {
@@ -428,9 +511,14 @@ impl BenchUpApp {
                                             .clicked()
                                         {
                                             *language = code.into();
+                                            language_changed = true;
                                         }
                                     }
                                 });
+                            if language_changed {
+                                self.sync_locale();
+                                ctx.request_repaint();
+                            }
                             let label = ui.text_label(tr!("settings.language"));
                             picker.response.labelled_by(label.id);
                         });
@@ -455,7 +543,7 @@ impl BenchUpApp {
                                         ui.set_min_height((size.y - 28.).max(24.));
                                         ui.spacing_mut().item_spacing.y = 8.;
                                         for (index, (title, sections)) in
-                                            Section::GROUPS.iter().enumerate()
+                                            Section::groups().iter().enumerate()
                                         {
                                             if index > 0 {
                                                 ui.add_space(12.);
@@ -550,6 +638,8 @@ impl BenchUpApp {
     fn settings_contents(&mut self, ui: &mut egui::Ui) {
         match self.general_settings.section {
             Section::Tools => {
+                self.zenmux_settings(ui);
+                ui.separator();
                 ui.checkbox(
                     &mut self.general_settings.reset_axis_locks_on_action,
                     tr!("settings.reset_axis_locks_on_each_action"),
@@ -560,6 +650,58 @@ impl BenchUpApp {
                     tr!("settings.automatically_group_new_shapes"),
                 )
                 .on_hover_text(tr!("settings.group_new_shapes_outside_existing_objects"));
+                ui.separator();
+                inspector_field(ui, "settings/tools/workspace_style", tr!("settings.workspace_layout"), |ui| {
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(
+                            &mut self.general_settings.workspace_style,
+                            WorkspaceStyle::SketchUpPro,
+                            tr!("app.sketchup_pro_layout"),
+                        );
+                        ui.selectable_value(
+                            &mut self.general_settings.workspace_style,
+                            WorkspaceStyle::BenchUpClassic,
+                            tr!("app.benchup_classic_layout"),
+                        );
+                    })
+                    .response
+                });
+                inspector_field(ui, "settings/tools/left_toolbar", tr!("settings.left_toolbar_style"), |ui| {
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(
+                            &mut self.general_settings.left_toolbar,
+                            LeftToolbarStyle::LargeToolSet,
+                            tr!("app.large_tool_set"),
+                        );
+                        ui.selectable_value(
+                            &mut self.general_settings.left_toolbar,
+                            LeftToolbarStyle::CompactRail,
+                            tr!("app.compact_rail"),
+                        );
+                    })
+                    .response
+                });
+                ui.add_enabled_ui(
+                    self.general_settings.workspace_style == WorkspaceStyle::SketchUpPro,
+                    |ui| {
+                        ui.checkbox(
+                            &mut self.general_settings.toolbars.principal,
+                            tr!("app.principal_toolbar"),
+                        );
+                        ui.checkbox(
+                            &mut self.general_settings.toolbars.views,
+                            tr!("app.views_toolbar"),
+                        );
+                        ui.checkbox(
+                            &mut self.general_settings.toolbars.styles,
+                            tr!("app.styles_toolbar"),
+                        );
+                        ui.checkbox(
+                            &mut self.general_settings.toolbars.shadows,
+                            tr!("app.shadows_toolbar"),
+                        );
+                    },
+                );
             }
             Section::Rendering => {
                 ui.checkbox(&mut self.doc.display.shadow_antialiasing, tr!("settings.shadow_antialiasing"))
@@ -607,27 +749,27 @@ impl BenchUpApp {
             Section::Navigation => {
                 self.navigation_settings_contents(ui);
                 ui.separator();
-                ui.text_label(RichText::new("Walking person").strong());
-                inspector_field(ui, "walk_speed", "Walking speed", |ui| {
+                ui.text_label(RichText::new(tr!("walk.person")).strong());
+                inspector_field(ui, "walk_speed", tr!("walk.speed"), |ui| {
                     ui.add(egui::DragValue::new(&mut self.general_settings.walk.speed_kmh)
                         .speed(0.1).range(0.5..=12.).suffix(" km/h"))
                 });
-                inspector_field(ui, "walk_look_sensitivity", "Look sensitivity", |ui| {
+                inspector_field(ui, "walk_look_sensitivity", tr!("walk.look"), |ui| {
                     let mut percent = self.general_settings.walk.look_sensitivity * 100.;
                     let response = ui.add(egui::DragValue::new(&mut percent)
                         .speed(1.).range(10. ..=200.).suffix(" %"))
-                        .on_hover_text("Scales mouse look while walking. 100% matches Orbit sensitivity.");
+                        .on_hover_text(tr!("walk.sensitivity_hint"));
                     if response.changed() {
                         self.general_settings.walk.look_sensitivity = percent / 100.;
                     }
                     response
                 });
-                ui.text_weak("Eye height is measured above the floor. Body width and depth determine obstacle clearance; allow 12 cm above the eyes for the head.");
+                ui.text_weak(tr!("walk.dimensions_hint"));
                 let unit = self.doc.display.units.length;
                 for (key, label, value, min, max) in [
-                    ("walk_eye_height", "Eye height", &mut self.general_settings.walk.eye_height, 0.5, 2.3),
-                    ("walk_width", "Body width", &mut self.general_settings.walk.width, 0.2, 1.2),
-                    ("walk_depth", "Body depth (length)", &mut self.general_settings.walk.depth, 0.15, 1.2),
+                    ("walk_eye_height", tr!("walk.eye"), &mut self.general_settings.walk.eye_height, 0.5, 2.3),
+                    ("walk_width", tr!("walk.width"), &mut self.general_settings.walk.width, 0.2, 1.2),
+                    ("walk_depth", tr!("walk.depth"), &mut self.general_settings.walk.depth, 0.15, 1.2),
                 ] {
                     inspector_field(ui, key, label, |ui| {
                         let mut displayed = *value / unit.factor();
@@ -641,10 +783,32 @@ impl BenchUpApp {
                         response
                     });
                 }
-                ui.text_weak("WASD / arrows: walk · Shift: crouch · Space: jump · Alt: sit / stand · Move mouse: look · Escape: exit");
+                ui.text_weak(tr!("walk.controls"));
             }
             Section::Shortcuts => {
                 ui.text_weak(tr!("settings.click_a_shortcut_then_press_a_letter_or"));
+                ui.horizontal(|ui| {
+                    ui.text_label(tr!("settings.shortcut_preset"));
+                    if ui
+                        .selectable_label(
+                            self.general_settings.shortcut_preset == ShortcutPreset::SketchUp,
+                            tr!("settings.preset_sketchup"),
+                        )
+                        .clicked()
+                    {
+                        self.general_settings.apply_shortcut_preset(ShortcutPreset::SketchUp);
+                    }
+                    if ui
+                        .selectable_label(
+                            self.general_settings.shortcut_preset == ShortcutPreset::BenchUp,
+                            tr!("settings.preset_benchup"),
+                        )
+                        .clicked()
+                    {
+                        self.general_settings.apply_shortcut_preset(ShortcutPreset::BenchUp);
+                    }
+                });
+                ui.text_weak(tr!("settings.sketchup_action_shortcuts_note"));
                 ui.add(
                     egui::TextEdit::singleline(&mut self.shortcut_filter)
                         .desired_width(ui.available_width())
@@ -681,7 +845,8 @@ impl BenchUpApp {
                     ui.text_weak(tr!("settings.no_tools_match_your_search"));
                 }
                 if ui.button(tr!("settings.restore_default_shortcuts")).clicked() {
-                    self.general_settings.tool_keys = GeneralSettings::default().tool_keys;
+                    self.general_settings
+                        .apply_shortcut_preset(self.general_settings.shortcut_preset);
                 }
             }
             Section::Units => {
@@ -915,7 +1080,7 @@ mod tests {
 
     #[test]
     fn settings_groups_include_every_section_once() {
-        let grouped: Vec<_> = super::Section::GROUPS
+        let grouped: Vec<_> = super::Section::groups()
             .iter()
             .flat_map(|(_, sections)| sections.iter().copied())
             .collect();

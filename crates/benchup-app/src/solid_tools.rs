@@ -170,23 +170,81 @@ impl BenchUpApp {
             Err(message) => self.say(ctx, message),
         }
     }
+    fn mirror_basis(&self) -> glam::DMat3 {
+        if !self.flip_world {
+            let model = &self.doc.model;
+            let single = self.selected.first().copied().filter(|_| self.selected.len() == 1);
+            if let Some(frame) = single.and_then(|id| model.objects.get(&id))
+                .or_else(|| model.edit_context.and_then(|id| model.objects.get(&id)))
+                .and_then(|object| object.transform)
+            {
+                let linear = frame.linear();
+                let x = linear.x_axis.normalize();
+                let z = x.cross(linear.y_axis).normalize();
+                return glam::DMat3::from_cols(x, z.cross(x), z);
+            }
+            if let Some(plane) = single.and_then(|id| model.faces.get(&id))
+                .and_then(|face| benchup_core::faces::plane(model, &face.vertices))
+            {
+                let z = plane.normal;
+                let reference = if z.x.abs() < 0.99 { DVec3::X } else { DVec3::Y };
+                let y = z.cross(reference).normalize();
+                return glam::DMat3::from_cols(y.cross(z), y, z);
+            }
+        }
+        glam::DMat3::IDENTITY
+    }
+
+    fn mirror_origin(&self, center: DVec3) -> DVec3 {
+        self.flip_origin.unwrap_or(if self.flip_world { DVec3::ZERO } else { center })
+    }
+
     pub(super) fn apply_flip(&mut self, axis: Axis, ctx: &egui::Context) {
         let before = self.doc.model.clone();
-        match self.doc.model.flip_selection(&self.selected, axis) {
-            Ok(()) => self.finish_edit(
-                match axis {
+        let Some(center) = self.doc.model.selection_center(&self.selected) else {
+            self.say(ctx, tr!("mirror.pick"));
+            return;
+        };
+        let point = self.mirror_origin(center);
+        let normal = self.mirror_basis() * axis.vector();
+        if !self.shared_edit_allowed(ctx) {
+            self.say(ctx, self.shared_edit_block_reason(ctx));
+            return;
+        }
+        let target = if self.flip_copy {
+            let source = before.copy_entities(&self.selected);
+            self.doc.model.paste_entities(&source, DVec3::ZERO)
+        } else {
+            self.selected.clone()
+        };
+        let result = self.doc.model.flip_selection_plane(&target, axis, point, normal);
+        match result {
+            Ok(()) => {
+                self.flip_origin = None;
+                self.selected = target;
+                let label = if self.flip_copy { tr!("mirror.copy") } else { match axis {
                     Axis::X => tr!("solid_tools.flip_x"),
                     Axis::Y => tr!("solid_tools.flip_y"),
                     Axis::Z => tr!("solid_tools.flip_z"),
-                },
-                before,
-                ctx,
-            ),
-            Err(message) => self.say(ctx, message),
+                }};
+                self.finish_edit(label, before, ctx);
+            }
+            Err(message) => {
+                self.doc.model = before;
+                self.say(ctx, message);
+            }
         }
     }
     pub(super) fn solid_click(&mut self, pos: Pos2, ctx: &egui::Context) {
         if self.tool == Tool::Flip && !self.selected.is_empty() {
+            if ctx.input(|i| i.modifiers.shift) {
+                if let Some(snap) = self.selection_anchor_snap(pos) {
+                    self.flip_origin = Some(snap.point);
+                    self.flip_hover = None;
+                    ctx.request_repaint();
+                }
+                return;
+            }
             if let Some(axis) = self.flip_plane_at(pos) {
                 self.apply_flip(axis, ctx);
                 return;
@@ -215,6 +273,7 @@ impl BenchUpApp {
         }
         if self.tool == Tool::Flip {
             self.selected = ids;
+            self.flip_origin = None;
             return;
         }
         if let Some(first) = self.solid_first {
@@ -234,6 +293,12 @@ impl BenchUpApp {
         }
     }
     pub(super) fn solid_status(&self) -> &'static str {
+        if self.tool == Tool::Flip {
+            return if self.selected.is_empty() { tr!("mirror.pick") }
+                else if self.flip_origin.is_some() { tr!("mirror.ready") }
+                else if self.flip_world { tr!("mirror.world_step") }
+                else { tr!("mirror.local_step") };
+        }
         if self.solid_first.is_some() {
             if self.tool == Tool::Trim {
                 tr!("solid_tools.cutter_selected_click_the_target_solid_to_trim")
@@ -258,7 +323,16 @@ impl BenchUpApp {
         );
         if self.tool == Tool::Flip {
             ui.add_space(8.);
-            ui.text_label(tr!("solid_tools.mirror_around_the_selection_center"));
+            ui.horizontal(|ui| {
+                let local = ui.selectable_value(&mut self.flip_world, false, tr!("mirror.local"));
+                let world = ui.selectable_value(&mut self.flip_world, true, tr!("mirror.world"));
+                if local.changed() || world.changed() {
+                    self.flip_origin = None;
+                    self.flip_hover = None;
+                }
+            });
+            ui.checkbox(&mut self.flip_copy, tr!("mirror.copy"));
+            if self.flip_copy { ui.text_label(tr!("mirror.copy_step")); }
             let button_width = (ui.available_width() - ui.spacing().item_spacing.x * 2.) / 3.;
             ui.horizontal(|ui| {
                 for (axis, label) in [
@@ -327,6 +401,8 @@ impl BenchUpApp {
             .map(|id| self.doc.model.vertices[id].position.distance(center))
             .fold(self.doc.camera.distance * 0.04, f64::max)
             * 0.8;
+        let origin = self.mirror_origin(center);
+        let basis = self.mirror_basis();
         [Axis::X, Axis::Y, Axis::Z]
             .into_iter()
             .map(|axis| {
@@ -335,13 +411,14 @@ impl BenchUpApp {
                     Axis::Y => (DVec3::X, DVec3::Z),
                     Axis::Z => (DVec3::X, DVec3::Y),
                 };
+                let (u, v) = (basis * u, basis * v);
                 (
                     axis,
                     [
-                        center - u * extent - v * extent,
-                        center + u * extent - v * extent,
-                        center + u * extent + v * extent,
-                        center - u * extent + v * extent,
+                        origin - u * extent - v * extent,
+                        origin + u * extent - v * extent,
+                        origin + u * extent + v * extent,
+                        origin - u * extent + v * extent,
                     ],
                 )
             })
@@ -352,14 +429,22 @@ impl BenchUpApp {
             .doc
             .camera
             .ray(dv(pos - self.viewport.min), dv(self.viewport.size()));
-        self.flip_planes()
-            .into_iter()
+        let planes = self.flip_planes();
+        if let Some((axis, _)) = planes.iter().filter_map(|(axis, quad)| {
+            let label = self.viewport.min + pv(self.doc.camera.project(quad[2], dv(self.viewport.size()))?);
+            let delta = pos - label;
+            (delta.x.abs() <= 24. && delta.y.abs() <= 8.).then_some((*axis, delta.length_sq()))
+        }).min_by(|a,b| a.1.total_cmp(&b.1)) {
+            return Some(axis);
+        }
+        planes.into_iter()
             .filter_map(|(axis, quad)| {
-                let denominator = ray.direction.dot(axis.vector());
+                let normal = (quad[1] - quad[0]).cross(quad[3] - quad[0]).normalize();
+                let denominator = ray.direction.dot(normal);
                 if denominator.abs() < 1e-8 {
                     return None;
                 }
-                let t = (quad[0] - ray.origin).dot(axis.vector()) / denominator;
+                let t = (quad[0] - ray.origin).dot(normal) / denominator;
                 if t <= 0. {
                     return None;
                 }

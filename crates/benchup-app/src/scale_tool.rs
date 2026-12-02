@@ -200,16 +200,15 @@ impl BenchUpApp {
             && let Some(grip) = hovered
         {
             let label = match grip.constraint {
-                Some(AxisConstraint::Axis(axis)) => format!("Scale {} axis", axis.label()),
-                Some(AxisConstraint::Plane(axis)) => format!(
-                    "Scale in the {} plane",
+                Some(AxisConstraint::Axis(axis)) => tr!("scale.scale_axis", axis.label()),
+                Some(AxisConstraint::Plane(axis)) => tr!("scale.scale_in_the_plane",
                     match axis {
                         Axis::X => "YZ",
                         Axis::Y => "XZ",
                         Axis::Z => "XY",
                     }
                 ),
-                None => "Scale uniformly".into(),
+                None => tr!("scale.scale_uniformly").into(),
             };
             painter.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
             if let Some(point) = self.doc.camera.project(grip.point, dv(rect.size())) {

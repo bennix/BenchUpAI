@@ -131,6 +131,9 @@ def package(platform, tag, pack_dir, output_dir):
             args += ["--bundleId", APP_ID]
             names = ("MACOS_SIGN_APP_IDENTITY", "MACOS_SIGN_INSTALL_IDENTITY", "BENCHUP_MACOS_KEYCHAIN", "BENCHUP_MACOS_NOTARY_PROFILE")
             values = [os.environ.get(name, "") for name in names]
+            # DMG is signed and notarized separately with the application identity.
+            if os.environ.get("BENCHUP_DMG_SIGNING") == "1" and not values[1]:
+                values = ["", "", "", ""]
             if any(values) and not all(values):
                 raise ValueError("macOS signing is incomplete; configure both identities, the keychain, and the notary profile.")
             if all(values):

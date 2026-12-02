@@ -1,5 +1,5 @@
 #[macro_use]
-mod i18n;
+pub mod i18n;
 pub mod reference_images;
 pub use reference_images::{ImageAsset, ImageFit, ImageSettings, ReferenceImage};
 
@@ -20,6 +20,7 @@ pub mod inference;
 pub mod measurements;
 pub mod modeling;
 pub mod objects;
+pub mod primitives;
 mod reparent;
 pub mod selection;
 pub mod solids;
@@ -32,6 +33,7 @@ pub use guides::ConstructionGuide;
 pub use camera::{Camera, CameraView, Projection, Ray, StandardView};
 pub use display::{DisplaySettings, FaceStyle};
 pub use document::{Document, DocumentCheckpoint, Edge, Face, History, Model, Vertex};
+pub use primitives::{NurbsPatch, CylinderParams, FrustumParams, PrimitiveKind, PrismParams, SphereParams};
 pub use edit_context::InstanceTransform;
 pub use glam::{DVec2, DVec3};
 pub use inference::{
@@ -78,6 +80,11 @@ pub enum Tool {
     Circle,
     Polygon,
     Freehand,
+    Sphere,
+    Cylinder,
+    Prism,
+    Frustum,
+    NurbsSurface,
     PushPull,
     Flip,
     OuterShell,
@@ -96,6 +103,8 @@ pub enum Tool {
     Text,
     Erase,
     Orbit,
+    Pan,
+    Zoom,
     GrainDirection,
     Walk,
 }
@@ -141,13 +150,27 @@ impl Tool {
     pub fn is_drawing(self) -> bool {
         self == Self::Image || Self::DRAWING.contains(&self)
     }
-    pub const ALL: [Self; 27] = [
+    pub fn is_primitive(self) -> bool {
+        matches!(
+            self,
+            Self::Sphere | Self::Cylinder | Self::Prism | Self::Frustum
+        )
+    }
+    pub fn is_surface(self) -> bool {
+        self == Self::NurbsSurface
+    }
+    pub const ALL: [Self; 34] = [
         Self::Select,
         Self::Line,
         Self::Rectangle,
         Self::Circle,
         Self::Polygon,
         Self::Freehand,
+        Self::Sphere,
+        Self::Cylinder,
+        Self::Prism,
+        Self::Frustum,
+        Self::NurbsSurface,
         Self::PushPull,
         Self::Flip,
         Self::OuterShell,
@@ -167,6 +190,8 @@ impl Tool {
         Self::Dimensions,
         Self::Erase,
         Self::Orbit,
+        Self::Pan,
+        Self::Zoom,
         Self::GrainDirection,
         Self::Walk,
     ];
@@ -189,10 +214,15 @@ impl Tool {
             Self::Select => tr!("tools.select"),
             Self::Line => tr!("tools.line"),
             Self::Rectangle => tr!("tools.rectangle"),
-            Self::Image => "Image",
+            Self::Image => tr!("tools.image"),
             Self::Circle => tr!("tools.circle"),
             Self::Polygon => tr!("tools.polygon"),
             Self::Freehand => tr!("tools.freehand"),
+            Self::Sphere => tr!("tools.sphere"),
+            Self::Cylinder => tr!("tools.cylinder"),
+            Self::Prism => tr!("tools.prism"),
+            Self::Frustum => tr!("tools.frustum"),
+            Self::NurbsSurface => tr!("tools.nurbs_surface"),
             Self::PushPull => tr!("tools.push_pull"),
             Self::Flip => tr!("tools.flip"),
             Self::OuterShell => tr!("tools.combine"),
@@ -211,8 +241,10 @@ impl Tool {
             Self::Text => tr!("tools.text"),
             Self::Erase => tr!("tools.erase"),
             Self::Orbit => tr!("tools.orbit"),
+            Self::Pan => tr!("tools.pan"),
+            Self::Zoom => tr!("tools.zoom"),
             Self::GrainDirection => tr!("tools.grain_direction"),
-            Self::Walk => "Walk",
+            Self::Walk => tr!("tools.walk"),
         }
     }
     pub fn shortcut(self) -> &'static str {
@@ -224,6 +256,11 @@ impl Tool {
             Self::Circle => "C",
             Self::Polygon => "G",
             Self::Freehand => "D",
+            Self::Sphere
+            | Self::Cylinder
+            | Self::Prism
+            | Self::Frustum
+            | Self::NurbsSurface => "",
             Self::PushPull => "P",
             Self::Flip
             | Self::OuterShell
@@ -242,6 +279,8 @@ impl Tool {
             Self::Text | Self::GrainDirection | Self::Walk => "",
             Self::Erase => "E",
             Self::Orbit => "O",
+            Self::Pan => "H",
+            Self::Zoom => "Z",
         }
     }
     pub fn instructions(self) -> &'static str {
@@ -251,7 +290,7 @@ impl Tool {
                 tr!("tools.click_to_start_a_line_arrow_keys_lock")
             }
             Self::Rectangle => tr!("tools.click_two_opposite_corners_arrow_keys_lock_the"),
-            Self::Image => "Click two opposite corners, then choose a local image. Arrow keys lock the drawing plane; enter width, height for precise placement.",
+            Self::Image => tr!("tools.image_instructions"),
             Self::Circle => {
                 tr!("tools.click_the_center_then_a_point_on_the")
             }
@@ -259,6 +298,11 @@ impl Tool {
             Self::Freehand => {
                 tr!("tools.drag_to_draw_release_to_finish_arrow_keys")
             }
+            Self::Sphere => tr!("tools.sphere_instructions"),
+            Self::Cylinder => tr!("tools.cylinder_instructions"),
+            Self::Prism => tr!("tools.prism_instructions"),
+            Self::Frustum => tr!("tools.frustum_instructions"),
+            Self::NurbsSurface => tr!("tools.nurbs_surface_instructions"),
             Self::Erase => tr!("tools.click_or_drag_across_edges_or_faces_to"),
             Self::Flip => {
                 tr!("tools.select_geometry_choose_a_red_green_or_blue")
@@ -297,8 +341,10 @@ impl Tool {
             }
             Self::Text => tr!("tools.click_an_object_then_click_to_place_its"),
             Self::Orbit => tr!("tools.drag_to_orbit_hold_shift_to_pan_scroll"),
+            Self::Pan => tr!("tools.drag_to_pan_the_camera"),
+            Self::Zoom => tr!("tools.drag_up_or_down_to_zoom"),
             Self::GrainDirection => tr!("tools.place_the_grain_anchor"),
-            Self::Walk => "Click a floor face to start walking at eye level. Escape exits Walk.",
+            Self::Walk => tr!("walk.start"),
         }
     }
 }

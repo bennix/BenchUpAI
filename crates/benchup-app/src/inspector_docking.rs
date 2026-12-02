@@ -613,9 +613,11 @@ impl BenchUpApp {
             if floating {
                 panel_ui.set_clip_rect(ui.ctx().viewport_rect());
             }
+            let sketchup_ui =
+                self.general_settings.workspace_style == settings::WorkspaceStyle::SketchUpPro;
             let panel = inspector_section_sized(
                 &mut panel_ui,
-                section.title(),
+                section.title_for(sketchup_ui),
                 section.id(),
                 true,
                 fill_height.map(|height| egui::vec2(panel_width, height)),
@@ -631,6 +633,7 @@ impl BenchUpApp {
                     InspectorSection::TimeCostEstimates => self.time_estimates_contents(ui),
                     InspectorSection::Materials => self.materials_contents(ui),
                     InspectorSection::History => self.history_contents(ui),
+                    InspectorSection::Instructor => self.instructor_contents(ui),
                     InspectorSection::Fasteners => {},
                 },
             );

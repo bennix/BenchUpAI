@@ -8,6 +8,7 @@ use benchup_core::{
 
 #[path = "view_controls.rs"]
 mod view_controls;
+pub(super) use view_controls::standard_view_preview;
 
 #[path = "outliner.rs"]
 mod outliner;
@@ -28,6 +29,7 @@ const OUTLINER_SEARCH_ID: &str = "outliner_search";
 #[serde(default)]
 pub(super) struct InspectorPreferences {
     joinery: joinery::Preferences,
+    primitives: primitives_tool::Preferences,
     fasteners: fasteners::Preferences,
     sharing: sharing::Preferences,
     account_open: bool,
@@ -42,6 +44,8 @@ pub(super) struct InspectorPreferences {
     image: image_tools::Preferences,
     paint_color: [u8; 3],
     paint_target: PaintTarget,
+    flip_world: bool,
+    flip_copy: bool,
     tools: ToolPreferences,
     snapping: Option<SnappingPreferences>,
     cutting_plan: CuttingPlanPreferences,
@@ -68,6 +72,7 @@ impl Default for InspectorPreferences {
     fn default() -> Self {
         Self {
             joinery: Default::default(),
+            primitives: Default::default(),
             fasteners: Default::default(),
             sharing: Default::default(),
             account_open: false,
@@ -82,6 +87,8 @@ impl Default for InspectorPreferences {
             image: Default::default(),
             paint_color: [195, 96, 67],
             paint_target: PaintTarget::default(),
+            flip_world: false,
+            flip_copy: false,
             tools: ToolPreferences::default(),
             snapping: None,
             cutting_plan: CuttingPlanPreferences::default(),
@@ -633,6 +640,12 @@ pub(super) fn set_section_open(ctx: &egui::Context, key: &str, open: bool) {
 }
 
 impl BenchUpApp {
+    pub(super) fn open_tray_section(&mut self, ctx: &egui::Context, section: InspectorSection) {
+        self.inspector = true;
+        set_section_open(ctx, section.id(), true);
+        ctx.request_repaint();
+    }
+
     pub(super) fn request_outliner_search(&mut self, ctx: &egui::Context) {
         self.inspector = true;
         self.focus_outliner_search = true;
@@ -646,6 +659,7 @@ impl BenchUpApp {
         ctx: &egui::Context,
         storage: Option<&dyn eframe::Storage>,
     ) {
+        self.zenmux.key = storage.and_then(|s| s.get_string(zenmux::KEY_STORAGE)).unwrap_or_default();
         self.inspector_order = restore_order(storage);
         let mut preferences = storage
             .and_then(|storage| crate::identity::preference_value::<InspectorPreferences>(storage, PREFERENCE_KEY))
@@ -661,6 +675,7 @@ impl BenchUpApp {
         self.account.menu_open = preferences.account_menu_open;
         self.general_settings = preferences.general.clone();
         self.general_settings.normalize();
+        self.sync_locale();
         preferences.tools.restore(self);
         self.project.recent = preferences.recent_projects.clone();
         self.project.recent.truncate(10);
@@ -672,6 +687,8 @@ impl BenchUpApp {
             };
         self.joinery = preferences.joinery.clone();
         self.joinery.sanitize();
+        self.primitive_prefs = preferences.primitives.clone();
+        self.primitive_prefs.sanitize();
         self.fasteners = preferences.fasteners.clone();
         self.fasteners.sanitize();
         self.project.export_stl = preferences.export_stl;
@@ -695,6 +712,8 @@ impl BenchUpApp {
         self.images.preferences.sanitize();
         self.paint_color = preferences.paint_color;
         self.paint_target = preferences.paint_target;
+        self.flip_world = preferences.flip_world;
+        self.flip_copy = preferences.flip_copy;
         self.screenshot.settings = preferences.screenshot.clone();
         self.project.cutting_plan_layout = if preferences.cutting_plan.layout.validate().is_ok() {
             preferences.cutting_plan.layout
@@ -758,6 +777,7 @@ impl BenchUpApp {
     fn current_inspector_preferences(&self, ctx: &egui::Context) -> InspectorPreferences {
         InspectorPreferences {
             joinery: self.joinery.clone(),
+            primitives: self.primitive_prefs.clone(),
             fasteners: self.fasteners.clone(),
             sharing: self.sharing.preferences.clone(),
             account_open: self.account.open,
@@ -777,6 +797,8 @@ impl BenchUpApp {
             image: self.images.preferences.clone(),
             paint_color: self.paint_color,
             paint_target: self.paint_target,
+            flip_world: self.flip_world,
+            flip_copy: self.flip_copy,
             tools: ToolPreferences::capture(self),
             snapping: Some(SnappingPreferences {
                 geometry: true,
@@ -844,6 +866,13 @@ impl BenchUpApp {
         storage: Option<&mut (dyn eframe::Storage + 'storage)>,
         order_changed: bool,
     ) {
+        let mut storage = storage;
+        if self.zenmux.key_changed && let Some(s) = storage.as_deref_mut() {
+            if self.zenmux.key.is_empty() { s.remove_string(zenmux::KEY_STORAGE); }
+            else { s.set_string(zenmux::KEY_STORAGE, self.zenmux.key.clone()); }
+            s.flush();
+            self.zenmux.key_changed = false;
+        }
         let preferences = self.current_inspector_preferences(ctx);
         let changed = preferences != self.inspector_preferences;
         self.inspector_preferences = preferences;
@@ -874,6 +903,7 @@ pub(super) enum InspectorSection {
     TimeCostEstimates,
     Materials,
     History,
+    Instructor,
     // Legacy serialized section retained only to migrate saved layouts.
     Fasteners,
 }
@@ -911,6 +941,7 @@ pub(super) fn restore_order(
         InspectorSection::TimeCostEstimates,
         InspectorSection::Materials,
         InspectorSection::History,
+        InspectorSection::Instructor,
     ] {
         if !order.contains(&section) {
             order.push(section);
@@ -992,6 +1023,50 @@ mod preference_tests {
         restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
         assert_eq!(restored.project.recent, app.project.recent);
         assert!(!restored.project.modified);
+    }
+
+    #[test]
+    fn sketchup_workspace_preferences_and_instructor_persist_without_model_edit() {
+        let defaults: InspectorPreferences = serde_json::from_str("{}").unwrap();
+        assert_eq!(defaults.general.workspace_style, settings::WorkspaceStyle::SketchUpPro);
+        assert_eq!(defaults.general.left_toolbar, settings::LeftToolbarStyle::LargeToolSet);
+        assert_eq!(defaults.general.shortcut_preset, settings::ShortcutPreset::SketchUp);
+        assert_eq!(defaults.general.toolbars, settings::ToolbarPreferences::default());
+
+        let ctx = egui::Context::default();
+        let mut storage = SavedPreferences::default();
+        let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        app.general_settings.workspace_style = settings::WorkspaceStyle::BenchUpClassic;
+        app.general_settings.left_toolbar = settings::LeftToolbarStyle::CompactRail;
+        app.general_settings.toolbars.styles = false;
+        app.general_settings.apply_shortcut_preset(settings::ShortcutPreset::BenchUp);
+        set_section_open(&ctx, "instructor", true);
+        app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+        assert!(storage.flushed);
+        assert!(!app.project.modified);
+
+        let restored_ctx = egui::Context::default();
+        let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+        restored.restore_inspector_preferences(&restored_ctx, Some(&storage));
+        assert_eq!(restored.general_settings.workspace_style, settings::WorkspaceStyle::BenchUpClassic);
+        assert_eq!(restored.general_settings.left_toolbar, settings::LeftToolbarStyle::CompactRail);
+        assert!(!restored.general_settings.toolbars.styles);
+        assert_eq!(restored.general_settings.shortcut_preset, settings::ShortcutPreset::BenchUp);
+        assert!(!restored.project.modified);
+        let _ = restored_ctx.run_test_ui(egui::RawInput::default(), |ui| {
+            ui.push_id("reloaded_instructor", |ui| {
+                assert_eq!(restored_header_open(ui, "instructor", false), Some(true));
+            });
+        });
+
+        let previous: Vec<_> = InspectorSection::ALL
+            .into_iter()
+            .filter(|section| !matches!(section, InspectorSection::History | InspectorSection::Instructor))
+            .collect();
+        eframe::set_value(&mut storage, ORDER_PREFERENCE_KEY, &previous);
+        let order = restore_order(Some(&storage));
+        assert_eq!(order[order.len() - 2], InspectorSection::History);
+        assert_eq!(order.last(), Some(&InspectorSection::Instructor));
     }
 
     #[test]
@@ -1093,13 +1168,13 @@ mod preference_tests {
         let ctx = egui::Context::default();
         let mut storage = SavedPreferences::default();
         let previous: Vec<_> = InspectorSection::ALL.into_iter()
-            .filter(|section| !matches!(section, InspectorSection::History | InspectorSection::Fasteners)).collect();
+            .filter(|section| !matches!(section, InspectorSection::History | InspectorSection::Instructor | InspectorSection::Fasteners)).collect();
         eframe::set_value(&mut storage, ORDER_PREFERENCE_KEY, &previous);
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
         app.restore_inspector_preferences(&ctx, Some(&storage));
         assert_eq!(&app.inspector_order[..previous.len()], previous.as_slice());
         assert_eq!(app.inspector_order[previous.len()], InspectorSection::History);
-        assert_eq!(app.inspector_order.last(), Some(&InspectorSection::History));
+        assert_eq!(app.inspector_order.last(), Some(&InspectorSection::Instructor));
         let _ = ctx.run_test_ui(egui::RawInput::default(), |ui| {
             assert_eq!(restored_header_open(ui, "history", true), Some(true));
         });
@@ -2476,15 +2551,21 @@ mod preference_tests {
         for target in [PaintTarget::Group, PaintTarget::Face] {
             storage.flushed = false;
             app.paint_target = target;
+            app.flip_world = target == PaintTarget::Group;
+            app.flip_copy = target == PaintTarget::Group;
             app.persist_inspector_changes(&ctx, Some(&mut storage), false);
             assert!(storage.flushed);
             assert!(!app.project.modified);
             let mut restored = BenchUpApp::with_document(Document::default(), None, true);
             restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
             assert_eq!(restored.paint_target, target);
+            assert_eq!(restored.flip_world, app.flip_world);
+            assert_eq!(restored.flip_copy, app.flip_copy);
         }
         let old: InspectorPreferences = serde_json::from_str("{}").unwrap();
         assert_eq!(old.paint_target, PaintTarget::Face);
+        assert!(!old.flip_world);
+        assert!(!old.flip_copy);
     }
 
     #[test]
@@ -2727,6 +2808,28 @@ mod preference_tests {
         let saved: InspectorPreferences = crate::identity::preference_value(&storage, PREFERENCE_KEY).unwrap();
         assert_eq!(saved.general.language, "en");
         assert_eq!(restored.general_settings.language, "en");
+    }
+
+    #[test]
+    fn chinese_language_persists_without_model_edit_and_translates_ui() {
+        let _guard = benchup_core::i18n::with_locale(benchup_core::i18n::Locale::En, || {
+            let ctx = egui::Context::default();
+            let mut storage = SavedPreferences::default();
+            let mut app = BenchUpApp::with_document(Document::default(), None, true);
+            app.set_language("zh", &ctx);
+            assert_eq!(app.general_settings.language, "zh");
+            assert_eq!(Tool::PushPull.label(), "推拉");
+            assert_eq!(Tool::Offset.label(), "偏移");
+            app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+            assert!(!app.project.modified);
+
+            let restored_ctx = egui::Context::default();
+            let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+            restored.restore_inspector_preferences(&restored_ctx, Some(&storage));
+            assert_eq!(restored.general_settings.language, "zh");
+            assert_eq!(Tool::PushPull.label(), "推拉");
+            assert_eq!(Tool::Offset.label(), "偏移");
+        });
     }
 
     #[test]
@@ -3566,11 +3669,12 @@ mod preference_tests {
         let restored = restore_order(Some(&storage));
         assert_eq!(&restored[..previous.len()], previous.as_slice());
         assert_eq!(
-            restored[restored.len() - 3],
+            restored[restored.len() - 4],
             InspectorSection::TimeCostEstimates
         );
-        assert_eq!(restored[restored.len() - 2], InspectorSection::Materials);
-        assert_eq!(restored.last(), Some(&InspectorSection::History));
+        assert_eq!(restored[restored.len() - 3], InspectorSection::Materials);
+        assert_eq!(restored[restored.len() - 2], InspectorSection::History);
+        assert_eq!(restored.last(), Some(&InspectorSection::Instructor));
     }
 
     #[test]
@@ -3593,6 +3697,7 @@ mod preference_tests {
             InspectorSection::TimeCostEstimates,
             InspectorSection::Materials,
             InspectorSection::History,
+            InspectorSection::Instructor,
         ];
         let mut storage = SavedPreferences::default();
         eframe::set_value(&mut storage, ORDER_PREFERENCE_KEY, &original);
@@ -3688,11 +3793,12 @@ mod preference_tests {
         assert_eq!(&restored[..previous.len()], previous.as_slice());
         assert_eq!(restored[previous.len()], InspectorSection::Units);
         assert_eq!(
-            restored[restored.len() - 3],
+            restored[restored.len() - 4],
             InspectorSection::TimeCostEstimates
         );
-        assert_eq!(restored[restored.len() - 2], InspectorSection::Materials);
-        assert_eq!(restored.last(), Some(&InspectorSection::History));
+        assert_eq!(restored[restored.len() - 3], InspectorSection::Materials);
+        assert_eq!(restored[restored.len() - 2], InspectorSection::History);
+        assert_eq!(restored.last(), Some(&InspectorSection::Instructor));
     }
 
     #[test]
@@ -3940,6 +4046,7 @@ mod preference_tests {
                 InspectorSection::TimeCostEstimates,
                 InspectorSection::Materials,
                 InspectorSection::History,
+                InspectorSection::Instructor,
             ]
         );
     }
@@ -4146,7 +4253,7 @@ mod preference_tests {
 }
 
 impl InspectorSection {
-    pub(super) const COUNT: usize = 10;
+    pub(super) const COUNT: usize = 11;
 
     pub(super) const ALL: [Self; Self::COUNT] = [
         Self::EntityInfo,
@@ -4159,13 +4266,27 @@ impl InspectorSection {
         Self::TimeCostEstimates,
         Self::Materials,
         Self::History,
+        Self::Instructor,
     ];
 
     fn default_open(self) -> bool {
         matches!(self, Self::EntityInfo | Self::Outliner)
     }
 
-    fn title(self) -> &'static str {
+    pub(super) fn title_for(self, sketchup_ui: bool) -> &'static str {
+        if sketchup_ui {
+            match self {
+                Self::EntityInfo => tr!("sidebar.entity_info"),
+                Self::Display => tr!("sidebar.styles"),
+                Self::Instructor => tr!("sidebar.instructor"),
+                _ => self.title(),
+            }
+        } else {
+            self.title()
+        }
+    }
+
+    pub(super) fn title(self) -> &'static str {
         match self {
             Self::Outliner => tr!("sidebar.outliner"),
             Self::EntityInfo => tr!("sidebar.properties"),
@@ -4177,11 +4298,12 @@ impl InspectorSection {
             Self::TimeCostEstimates => tr!("sidebar.time_cost_estimates"),
             Self::Materials => tr!("sidebar.materials"),
             Self::History => tr!("sidebar.history"),
+            Self::Instructor => tr!("sidebar.instructor"),
             Self::Fasteners => tr!("sidebar.automatic_fasteners"),
         }
     }
 
-    fn id(self) -> &'static str {
+    pub(super) fn id(self) -> &'static str {
         match self {
             Self::Outliner => "outliner",
             Self::EntityInfo => "entity_info",
@@ -4193,6 +4315,7 @@ impl InspectorSection {
             Self::TimeCostEstimates => "time_cost_estimates",
             Self::Materials => "materials",
             Self::History => "history",
+            Self::Instructor => "instructor",
             Self::Fasteners => "connections/fasteners",
         }
     }
@@ -4202,7 +4325,7 @@ impl InspectorSection {
     }
 }
 
-fn face_style_preview(
+pub(super) fn face_style_preview(
     painter: &egui::Painter,
     rect: Rect,
     style: FaceStyle,
@@ -4323,6 +4446,7 @@ fn inspector_icon_color(ui: &egui::Ui, id: &str) -> Color32 {
     let (light, dark) = match icons::section_icon(id) {
         "outliner" => ([48, 111, 173], [131, 185, 239]),
         "history" => ([117, 105, 155], [181, 169, 219]),
+        "instructor" => ([0, 102, 204], [82, 162, 245]),
         "entity_info" => ([17, 129, 133], [103, 207, 211]),
         "units" => ([67, 131, 68], [143, 205, 144]),
         "time_cost_estimates" => ([183, 92, 19], [242, 170, 100]),

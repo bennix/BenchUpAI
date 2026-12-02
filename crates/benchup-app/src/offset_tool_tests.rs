@@ -357,3 +357,85 @@ fn offset_automatic_axis_snapping_can_be_disabled() {
         Inference::Plane
     );
 }
+
+#[test]
+fn offset_click_drag_release_commits_on_pointer_release() {
+    let mut h = Harness::new();
+    modeling_rectangle(&mut h);
+    h.app.set_tool(Tool::Offset);
+    h.app.doc.snap_to_geometry = false;
+    h.app.doc.snap_to_axes = false;
+    let start = h.at(DVec3::new(2., 0.3, 0.));
+    let end = h.at(DVec3::new(2., 1.1, 0.));
+    h.pointer(start, egui::PointerButton::Primary, true, false);
+    h.frame(vec![egui::Event::PointerMoved(end)], egui::Modifiers::NONE);
+    assert!(h.app.modeling.as_ref().is_some_and(|e| e.preview.is_some()));
+    h.pointer(end, egui::PointerButton::Primary, false, false);
+    assert!(h.app.modeling.is_none());
+    assert_eq!(h.app.doc.model.faces.len(), 2);
+    assert!(h.app.last_offset.is_some_and(|v| v > 0.1));
+    h.app.doc.model.validate().unwrap();
+}
+
+#[test]
+fn offset_double_click_repeats_last_distance() {
+    let mut h = Harness::new();
+    h.app.doc.snap_to_geometry = false;
+    h.app.doc.snap_to_axes = false;
+    for offset_x in [0.0, 6.0] {
+        let pts = [
+            DVec3::new(offset_x, 0., 0.),
+            DVec3::new(offset_x + 4., 0., 0.),
+            DVec3::new(offset_x + 4., 4., 0.),
+            DVec3::new(offset_x, 4., 0.),
+        ];
+        for i in 0..4 {
+            h.app.doc.model.add_edge(pts[i], pts[(i + 1) % 4]).unwrap();
+        }
+    }
+    h.app.doc.camera.fit(h.app.doc.model.bounds(), dv(h.app.viewport.size()));
+    h.app.set_tool(Tool::Offset);
+    h.click(h.at(DVec3::new(2., 0.4, 0.)));
+    modeling_number(&mut h, "0.4m");
+    assert!((h.app.last_offset.unwrap() - 0.4).abs() < 1e-6);
+
+    let b = h.at(DVec3::new(8., 0.4, 0.));
+    h.click(b);
+    h.click(b);
+    assert!(h.app.modeling.is_none());
+    assert_eq!(h.app.doc.model.faces.len(), 4);
+    h.app.doc.model.validate().unwrap();
+}
+
+#[test]
+fn offset_center_click_360_and_soft_clamp_and_post_commit_override() {
+    let mut h = Harness::new();
+    modeling_rectangle(&mut h);
+    h.app.set_tool(Tool::Offset);
+    h.app.doc.snap_to_geometry = false;
+    h.app.doc.snap_to_axes = false;
+    // Center click: moving toward +X boundary gives inward distance from nearest edge.
+    h.click(h.at(DVec3::new(2., 2., 0.)));
+    h.app.update_modeling(h.at(DVec3::new(3.4, 2., 0.)));
+    let edit = h.app.modeling.as_ref().unwrap();
+    assert!((edit.value - 0.6).abs() < 0.05, "value={}", edit.value);
+    assert!(edit.preview.is_some());
+    h.key(Key::Escape);
+
+    // Overshooting center inward soft-clamps to a valid preview rather than failing.
+    h.click(h.at(DVec3::new(2., 0.05, 0.)));
+    h.app.update_modeling(h.at(DVec3::new(2., 2., 0.)));
+    let edit = h.app.modeling.as_ref().unwrap();
+    assert!(edit.preview.is_some());
+    assert!(edit.error.is_none());
+    assert!(edit.value > 0. && edit.value < 2.0);
+    h.click(h.at(DVec3::new(2., 2., 0.)));
+    assert!(h.app.modeling.is_none());
+    assert_eq!(h.app.doc.history.position(), 1);
+
+    // Post-commit VCB override amends in-place without adding another undo step.
+    modeling_number(&mut h, "0.4m");
+    assert_eq!(h.app.doc.history.position(), 1);
+    assert!((h.app.last_offset.unwrap() - 0.4).abs() < 1e-6);
+    h.app.doc.model.validate().unwrap();
+}

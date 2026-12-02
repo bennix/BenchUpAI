@@ -172,6 +172,11 @@ impl BenchUpApp {
                 tr!("shortcuts.navigation"),
                 &[
                     tool_row(Tool::Orbit, tr!("shortcuts.orbit")),
+                    tool_row(Tool::Pan, tr!("shortcuts.pan")),
+                    tool_row(Tool::Zoom, tr!("shortcuts.zoom")),
+                    (tr!("shortcuts.zoom_extents"), "Shift + Z"),
+                    (tr!("shortcuts.camera_previous"), "Alt + ←"),
+                    (tr!("shortcuts.camera_next"), "Alt + →"),
                     (
                         tr!("shortcuts.pan_while_orbiting"),
                         tr!("shortcuts.shift_drag"),
@@ -194,6 +199,7 @@ impl BenchUpApp {
                     ),
                     (tr!("shortcuts.zoom_to_pointer"), tr!("shortcuts.scroll")),
                     (tr!("shortcuts.toggle_sidebar"), tr!("shortcuts.tab")),
+                    (tr!("shortcuts.toggle_back_edges"), "K (SketchUp)"),
                     ("Walk through model", "Walk button → click a floor face"),
                     ("Move while walking", "WASD / Arrow keys"),
                     ("Look while walking", "Move mouse"),
@@ -272,6 +278,7 @@ impl BenchUpApp {
                         tr!("shortcuts.edit_group_or_component"),
                         tr!("shortcuts.double_click"),
                     ),
+                    (tr!("shortcuts.make_component"), "G (SketchUp)"),
                     (
                         tr!("shortcuts.close_editing_level"),
                         tr!("shortcuts.escape"),

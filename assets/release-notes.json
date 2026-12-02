@@ -1,5 +1,34 @@
 [
   {
+    "version": "0.6.8",
+    "date": "2026-12-02",
+    "title": "AI scene modeling and bilingual editing",
+    "sections": [
+      {
+        "title": "AI modeling",
+        "changes": [
+          "Create and edit colored scenes through ZenMux with streaming Markdown and LaTeX replies, five reference attachments, and locally saved model settings.",
+          "Follow system proxy settings and display connection, stream activity, and timeout feedback."
+        ]
+      },
+      {
+        "title": "Editing and language",
+        "changes": [
+          "Switch the interface between Chinese and English.",
+          "Drag to move, rotate, and scale selections, and switch targets after completing an edit.",
+          "Apply colors to selected faces and groups. Choose local or world mirror planes and create mirrored copies with undo."
+        ]
+      },
+      {
+        "title": "Downloads",
+        "changes": [
+          "Download Windows installers, Linux DEB and RPM packages, and macOS DMG images.",
+          "Explore the bilingual BenchUpAI website with current desktop screenshots."
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.6.7",
     "date": "2026-11-10",
     "title": "Reference images, scale handles, and 3D Mouse navigation",
@@ -391,7 +420,7 @@
       {
         "title": "Editor",
         "changes": [
-          "Browse release history offline from Help \u2192 Release notes, with new notes opening automatically once per release.",
+          "Browse release history offline from Help → Release notes, with new notes opening automatically once per release.",
           "Use the Edit menu for shared selection commands, and expand or collapse an object's descendants from the Outliner context menu.",
           "Identify Outliner entities with clearer icons and labels, and read keyboard shortcuts in a cleaner layout."
         ]

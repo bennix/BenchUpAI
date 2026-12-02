@@ -150,7 +150,7 @@ fn standard_view_picker(ui: &mut egui::Ui, camera: &mut Camera) {
     });
 }
 
-fn standard_view_preview(
+pub(crate) fn standard_view_preview(
     painter: &egui::Painter,
     rect: Rect,
     view: StandardView,

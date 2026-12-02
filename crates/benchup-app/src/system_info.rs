@@ -67,38 +67,40 @@ fn collect(ctx: &egui::Context, frame: &eframe::Frame) -> String {
     );
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let _ = writeln!(
-            text,
-            tr!("system_info.runtime_desktop_os_architecture"),
+        text.push_str(&tr!(
+            "system_info.runtime_desktop_os_architecture",
             std::env::consts::OS,
             std::env::consts::ARCH
-        );
+        ));
+        text.push('\n');
         #[cfg(target_os = "linux")]
         if let Ok(release) = std::fs::read_to_string("/etc/os-release")
             && let Some(name) = release
                 .lines()
                 .find_map(|line| line.strip_prefix("PRETTY_NAME="))
         {
-            let _ = writeln!(text, tr!("system_info.os_version"), name.trim_matches('"'));
+            text.push_str(&tr!("system_info.os_version", name.trim_matches('"')));
+            text.push('\n');
         }
         if let Ok(threads) = std::thread::available_parallelism() {
-            let _ = writeln!(text, tr!("system_info.available_logical_cpus"), threads = threads);
+            text.push_str(&tr!("system_info.available_logical_cpus", threads = threads));
+            text.push('\n');
         }
     }
     #[cfg(target_arch = "wasm32")]
     {
-        let _ = writeln!(
-            text,
-            tr!("system_info.runtime_browser_webassembly_browser_os"),
+        text.push_str(&tr!(
+            "system_info.runtime_browser_webassembly_browser_os",
             frame.info().web_info.user_agent
-        );
+        ));
+        text.push('\n');
     }
-    let _ = writeln!(text, tr!("system_info.platform"), ctx.os());
+    text.push_str(&tr!("system_info.platform", ctx.os()));
+    text.push('\n');
     let bounds = ctx.viewport_rect();
     let scale = ctx.pixels_per_point();
-    let _ = writeln!(
-        text,
-        tr!("system_info.window_pixels_ui_scale_pixels_point_ui_zoom"),
+    text.push_str(&tr!(
+        "system_info.window_pixels_ui_scale_pixels_point_ui_zoom",
         bounds.width() * scale,
         bounds.height() * scale,
         ctx.zoom_factor() * 100.,
@@ -108,12 +110,12 @@ fn collect(ctx: &egui::Context, frame: &eframe::Frame) -> String {
             tr!("system_info.light")
         },
         scale = scale,
-    );
+    ));
+    text.push('\n');
     if let Some(render) = frame.wgpu_render_state() {
         let adapter = render.adapter.get_info();
-        let _ = writeln!(
-            text,
-            tr!("system_info.renderer_wgpu_graphics_backend_gpu_gpu_type_gpu"),
+        text.push_str(&tr!(
+            "system_info.renderer_wgpu_graphics_backend_gpu_gpu_type_gpu",
             adapter.backend,
             adapter.name,
             adapter.device_type,
@@ -122,7 +124,8 @@ fn collect(ctx: &egui::Context, frame: &eframe::Frame) -> String {
             adapter.driver,
             adapter.driver_info,
             render.target_format
-        );
+        ));
+        text.push('\n');
     } else {
         text.push_str(tr!("system_info.graphics_adapter_information_unavailable"));
     }

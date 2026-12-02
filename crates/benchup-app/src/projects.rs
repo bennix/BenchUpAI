@@ -163,6 +163,7 @@ impl BenchUpApp {
         path: Option<PathBuf>,
         ctx: &egui::Context,
     ) {
+        self.zenmux.clear_project();
         self.reset_image_project();
         self.fasteners.open=false;
         self.fastener_dialog=Default::default();
@@ -186,6 +187,11 @@ impl BenchUpApp {
         self.viewports
             .reframe_project(&self.doc.camera, &self.doc.viewport_cameras);
         self.selected = Self::restore_document_selection(&mut self.doc);
+        self.camera_back.clear();
+        self.camera_forward.clear();
+        self.last_push_pull = None;
+        self.last_offset = None;
+        self.last_face_edit = None;
         self.outliner_anchor = None;
         self.hover = None;
         self.context_position = None;

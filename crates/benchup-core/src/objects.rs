@@ -44,6 +44,8 @@ pub struct Object {
     /// Unoriented axis in the object's local frame, shared by linked instances.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) grain_axis: Option<DVec3>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nurbs: Option<crate::NurbsPatch>,
     pub kind: ObjectKind,
     pub entities: BTreeSet<u64>,
     /// Stable definition entity -> this instance's entity, retained by copies.
@@ -723,6 +725,7 @@ impl Model {
                 stock_material_id: None,
                 outliner_order: None,
                 transform: Some(crate::InstanceTransform::default()),
+                nurbs: None,
                 grain_axis: None,
                 name: if name.trim().is_empty() {
                     if component { tr!("core.objects.component") } else { tr!("core.objects.group") }.into()
